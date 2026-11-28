@@ -54,10 +54,11 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
   }
 
   Future<void> _cancelEncounter(PatientTriage patient) async {
-    final controller = TextEditingController();
-    final confirmed = await showDialog<bool>(
+    var input = '';
+    final reason = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Batalkan Encounter'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -69,7 +70,7 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
             ),
             const SizedBox(height: 12),
             TextField(
-              controller: controller,
+              onChanged: (value) => input = value,
               maxLines: 2,
               decoration: const InputDecoration(
                 labelText: 'Alasan pembatalan',
@@ -80,7 +81,7 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx),
             child: const Text('Kembali'),
           ),
           ElevatedButton(
@@ -88,15 +89,13 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
               backgroundColor: const Color(0xFFB42318),
               foregroundColor: Colors.white,
             ),
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () => Navigator.pop(ctx, input.trim()),
             child: const Text('Batalkan'),
           ),
         ],
       ),
     );
-    final reason = controller.text.trim();
-    controller.dispose();
-    if (confirmed != true) return;
+    if (!mounted || reason == null) return;
     if (reason.isEmpty) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -107,8 +106,9 @@ class _PatientDetailScreenState extends State<PatientDetailScreen> {
     try {
       await widget.provider.cancelEncounter(patient, reason);
       if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(content: Text('Encounter ${patient.queueNumber} dibatalkan.')),
       );
     } catch (error) {
