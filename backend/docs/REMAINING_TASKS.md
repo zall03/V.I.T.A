@@ -1,5 +1,21 @@
 # Resume / remaining work
 
+NDK repaired and APK built. Next acceptance gate: install latest debug APK on
+Android, download model, test with synthetic Indonesian audio online and offline,
+then verify extraction and assessment against development backend.
+
+Immediate Android STT task: owner accepts SDK license/installs NDK 29.0.13113456;
+retry APK build. Complete model integrity checks, lifecycle cleanup/cancellation,
+duration limit and provenance before claiming complete offline STT. Test synthetic
+Indonesian audio on physical Android. Existing APK predates recording changes.
+
+2026-11-28 resume: live original-screen refactor compiles; 3 tests and APK pass.
+Next: preserve all clinical measurement provenance/missingness on edit, expose all
+AI findings for explicit review, remove unsourced vital thresholds, test full manual
+and mock extraction workflows including stale versions, retries and partial errors.
+Add pagination and recoverable registration. Run disposable-DB integration and SQLC
+checks. Device E2E pending. No push/deployment performed in this increment.
+
 Biometric acceptance: test real Android sensor opt-in, restart/unlock, cancellation,
 expired refresh, logout deletion; validate iOS Keychain entitlements/build separately.
 

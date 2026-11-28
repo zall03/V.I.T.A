@@ -1,5 +1,13 @@
 # Master execution plan
 
+Android STT native debug build gate passed; physical-device gate pending.
+
+Android STT next gate: install/license required NDK, verify model checksum/download
+recovery, lifecycle/audio cleanup and STT provenance, then physical-device offline test.
+
+2026-11-28 live-screen increment: compile/build gates passed. Next gate: synthetic
+full-flow contract tests, clinical provenance review and disposable-DB E2E.
+
 Mobile biometric login increment built on Android; device acceptance and stronger
 hardware auth-bound storage remain pending. See BIOMETRIC_LOGIN.md.
 

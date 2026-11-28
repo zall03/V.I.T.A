@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
+
 import '../../core/constants/app_colors.dart';
-import '../../models/triage_enums.dart';
+import '../../models/patient_triage.dart';
 import '../../providers/triage_provider.dart';
 
 class PublicTvScreen extends StatelessWidget {
@@ -13,32 +14,18 @@ class PublicTvScreen extends StatelessWidget {
     return AnimatedBuilder(
       animation: provider,
       builder: (context, _) {
-        final p1List = provider.activePatients
-            .where((p) => p.priority == TriagePriority.red)
+        final draft = provider.activePatients
+            .where((p) => p.encounterStatus == 'draft')
             .toList();
-        final p2List = provider.activePatients
-            .where((p) => p.priority == TriagePriority.yellow)
+        final inProgress = provider.activePatients
+            .where((p) => p.encounterStatus == 'in_progress')
             .toList();
-        final p3List = provider.activePatients
-            .where((p) => p.priority == TriagePriority.green)
-            .toList();
-
-        final p1Title = p1List.isNotEmpty
-            ? 'Antrean ${p1List.first.queueNumber}'
-            : 'Antrean #042';
-        final p2Title = p2List.isNotEmpty
-            ? 'Antrean ${p2List.first.queueNumber}  •  +${p2List.length > 1 ? p2List.length - 1 : 0} Pasien Lainnya'
-            : 'Antrean #041  •  +0 Pasien Lainnya';
-        final p3Nums = p3List.take(3).map((e) => e.queueNumber).join(', ');
-        final p3Title = p3List.isNotEmpty
-            ? 'Antrean $p3Nums  •  Total ${p3List.length} Pasien'
-            : 'Belum ada antrean non-kritis';
+        final ready = provider.historyPatients;
 
         return Scaffold(
           backgroundColor: AppColors.background,
           body: Column(
             children: [
-              // Dark Navy Header (matching Layar Antrean Publik IGD.png)
               Container(
                 color: AppColors.navyHeader,
                 child: SafeArea(
@@ -63,8 +50,11 @@ class PublicTvScreen extends StatelessWidget {
                             child: const Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.arrow_back_rounded,
-                                    size: 16, color: Colors.white),
+                                Icon(
+                                  Icons.arrow_back_rounded,
+                                  size: 16,
+                                  color: Colors.white,
+                                ),
                                 SizedBox(width: 6),
                                 Text(
                                   'Mode Perawat',
@@ -79,7 +69,7 @@ class PublicTvScreen extends StatelessWidget {
                           ),
                         ),
                         const Text(
-                          'TV Ruang Tunggu IGD • Live',
+                          'Papan Antrean IGD',
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
@@ -96,7 +86,6 @@ class PublicTvScreen extends StatelessWidget {
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     children: [
-                      // Privacy Notice Banner
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(14),
@@ -106,7 +95,7 @@ class PublicTvScreen extends StatelessWidget {
                           border: Border.all(color: AppColors.primaryBorder),
                         ),
                         child: const Text(
-                          'Pasien dengan kondisi kritis (Prioritas 1) ditangani lebih dulu demi keselamatan nyawa. Data medis pribadi tetap dirahasiakan.',
+                          'Menampilkan nomor antrean dan status dokumentasi dari server. Nama, keluhan, dan tanda vital tidak ditampilkan di layar publik.',
                           style: TextStyle(
                             fontSize: 13,
                             color: AppColors.navyDark,
@@ -115,34 +104,27 @@ class PublicTvScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      // Priority 1 Card
-                      _buildTvPriorityCard(
-                        badgeText: 'PRIORITAS 1 • DITANGANI SEGERA (RESUSITASI)',
-                        headline: p1Title,
-                        statusLine: '⚡ SEDANG DITANGANI TIM MEDIS (0 Menit)',
-                        roomLine: 'Ruang Resusitasi • Bed 01–02 • Dokter & Perawat Siaga',
-                        footerLine: 'Diperbarui otomatis via V.I.T.A. Voice Triage • 13:42 WIB',
+                      _buildQueueCard(
+                        badgeText: 'MENUNGGU DOKUMENTASI',
+                        description:
+                            'Pasien sudah terdaftar dan menunggu asesmen perawat.',
+                        patients: draft,
                       ),
                       const SizedBox(height: 14),
-                      // Priority 2 Card
-                      _buildTvPriorityCard(
-                        badgeText: 'PRIORITAS 2 • OBSERVASI DARURAT',
-                        headline: p2Title,
-                        statusLine: '⏳ Estimasi Waktu Tunggu: < 10–15 Menit',
-                        roomLine: 'Zona Observasi Darurat • Bed 03–07',
-                        footerLine: 'Tanda vital terpantau sistem • Menunggu giliran dokter IGD',
+                      _buildQueueCard(
+                        badgeText: 'SEDANG DIDOKUMENTASIKAN',
+                        description:
+                            'Asesmen perawat sedang berlangsung di perangkat perawat.',
+                        patients: inProgress,
                       ),
                       const SizedBox(height: 14),
-                      // Priority 3 Card
-                      _buildTvPriorityCard(
-                        badgeText: 'PRIORITAS 3 • TINDAKAN NON-KRITIS (STABIL)',
-                        headline: p3Title,
-                        statusLine: '🕒 Estimasi Waktu Tunggu: ± 25–35 Menit',
-                        roomLine: 'Zona Triase Hijau / Tindakan Minor',
-                        footerLine: 'Kondisi tanda vital stabil • Dipanggil berurutan sesuai nomor',
+                      _buildQueueCard(
+                        badgeText: 'SIAP DITRIASE',
+                        description:
+                            'Dokumentasi telah diverifikasi dan siap diteruskan sesuai protokol rumah sakit.',
+                        patients: ready,
                       ),
                       const SizedBox(height: 16),
-                      // Privacy Compliance Card + Back Button
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(16),
@@ -155,7 +137,7 @@ class PublicTvScreen extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text(
-                              '🔒 Kepatuhan Privasi Pasien (UU PDP & Kemenkes)',
+                              'Catatan Klasifikasi',
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w800,
@@ -164,11 +146,19 @@ class PublicTvScreen extends StatelessWidget {
                             ),
                             const SizedBox(height: 6),
                             const Text(
-                              'Hanya menampilkan Nomor Antrean, Kategori Prioritas IITT, dan Estimasi Waktu Tunggu. Nama & keluhan medis hanya di perangkat perawat.',
+                              'Klasifikasi prioritas IITT otomatis belum tersedia. Prioritas klinis ditetapkan tenaga kesehatan sesuai protokol triase rumah sakit.',
                               style: TextStyle(
                                 fontSize: 12.5,
                                 color: AppColors.textSecondary,
                                 height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _lastSyncedLabel(),
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AppColors.textMuted,
                               ),
                             ),
                             const SizedBox(height: 14),
@@ -181,7 +171,10 @@ class PublicTvScreen extends StatelessWidget {
                                   foregroundColor: Colors.white,
                                 ),
                                 onPressed: () => Navigator.pop(context),
-                                icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                                icon: const Icon(
+                                  Icons.arrow_back_rounded,
+                                  size: 18,
+                                ),
                                 label: const Text('Kembali ke Antrean Perawat'),
                               ),
                             ),
@@ -200,12 +193,10 @@ class PublicTvScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildTvPriorityCard({
+  Widget _buildQueueCard({
     required String badgeText,
-    required String headline,
-    required String statusLine,
-    required String roomLine,
-    required String footerLine,
+    required String description,
+    required List<PatientTriage> patients,
   }) {
     return Container(
       width: double.infinity,
@@ -236,7 +227,9 @@ class PublicTvScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            headline,
+            patients.isEmpty
+                ? 'Belum ada antrean'
+                : patients.map((p) => p.queueNumber).join('   •   '),
             style: const TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w900,
@@ -246,25 +239,16 @@ class PublicTvScreen extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            statusLine,
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w800,
-              color: AppColors.navyDark,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            roomLine,
+            description,
             style: const TextStyle(
               fontSize: 13,
               color: AppColors.textPrimary,
               fontWeight: FontWeight.w500,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
-            footerLine,
+            '${patients.length} pasien',
             style: const TextStyle(
               fontSize: 11.5,
               color: AppColors.textMuted,
@@ -273,5 +257,14 @@ class PublicTvScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  String _lastSyncedLabel() {
+    final synced = provider.lastSynced;
+    if (synced == null) return 'Belum pernah disinkronkan dari server.';
+    final local = synced.toLocal();
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return 'Terakhir disinkronkan ${local.day}/${local.month} $hour:$minute.';
   }
 }

@@ -34,6 +34,18 @@ enum TriagePriority {
     recommendedRoom: 'Zona Triase Hijau / Tindakan Minor',
     waitTime: '± 25–35 Menit',
     rationaleTitle: 'Alasan Prioritas 3 (Standar Medis WHO)',
+  ),
+  unknown(
+    label: 'Belum Dinilai',
+    badgeTitle: 'BELUM DINILAI — MENUNGGU KLASIFIKASI',
+    detailBadge: 'BELUM DINILAI • KLASIFIKASI IITT BELUM TERSEDIA',
+    queueLabel: 'Belum dinilai (IITT belum tersedia)',
+    levelText: 'IITT belum tersedia',
+    categoryText: 'Klasifikasi otomatis belum diimplementasikan',
+    headline: 'Dokumentasi klinis tersimpan; kategori triase belum ditetapkan.',
+    recommendedRoom: 'Ikuti protokol triase rumah sakit',
+    waitTime: 'Sesuai penilaian klinis',
+    rationaleTitle: 'Dasar klinis (belum ada klasifikasi otomatis)',
   );
 
   const TriagePriority({
@@ -73,6 +85,12 @@ enum IITTAgeGroup {
     shortLabel: '<12 th',
     code: 'PEDIATRIC_LT_12',
     subtitle: 'Protokol Pediatrik • Ambang TTV Anak WHO',
+  ),
+  unknown(
+    label: 'Usia belum diisi',
+    shortLabel: 'Usia ?',
+    code: 'UNKNOWN',
+    subtitle: 'Tanggal lahir belum tersedia di rekam medis',
   );
 
   const IITTAgeGroup({

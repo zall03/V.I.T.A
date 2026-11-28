@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/patient_triage.dart';
-import '../../models/triage_enums.dart';
 
 class PatientQueueCard extends StatelessWidget {
   final PatientTriage patient;
@@ -56,43 +55,27 @@ class PatientQueueCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Top Row: #042 • Laki-laki, 45 th   🕒 2 mnt lalu
                         Row(
                           children: [
+                            Text(
+                              patient.queueNumber,
+                              style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.navyDark,
+                                letterSpacing: -0.3,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
                             Expanded(
-                              child: Row(
-                                children: [
-                                  Text(
-                                    patient.queueNumber,
-                                    style: const TextStyle(
-                                      fontSize: 19,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppColors.navyDark,
-                                      letterSpacing: -0.3,
-                                    ),
-                                  ),
-                                  const Padding(
-                                    padding: EdgeInsets.symmetric(horizontal: 6),
-                                    child: Text(
-                                      '•',
-                                      style: TextStyle(
-                                        color: AppColors.textSubtle,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                  Flexible(
-                                    child: Text(
-                                      '${patient.gender}, ${patient.ageYears} th',
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w600,
-                                        color: AppColors.navyDark,
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
+                              child: Text(
+                                patient.displayName,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.navyDark,
+                                ),
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -117,8 +100,15 @@ class PatientQueueCard extends StatelessWidget {
                             ),
                           ],
                         ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${patient.gender} • ${patient.ageLabel}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
                         const SizedBox(height: 8),
-                        // Chief Complaint
                         Text(
                           patient.chiefComplaint,
                           style: const TextStyle(
@@ -162,7 +152,7 @@ class PatientQueueCard extends StatelessWidget {
                                     const SizedBox(width: 7),
                                     Flexible(
                                       child: Text(
-                                        patient.priority.queueLabel,
+                                        '${patient.priority.label} • ${patient.handlingStatus}',
                                         style: const TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w700,
@@ -197,76 +187,41 @@ class PatientQueueCard extends StatelessWidget {
 
   Widget _buildVitalsRow() {
     final v = patient.vitals;
-    if (patient.priority == TriagePriority.yellow && v.temperatureC >= 38.0) {
-      return Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
+    if (!patient.hasVitals) {
+      return Row(
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.thermostat_rounded, size: 16, color: AppColors.navyDark),
-              const SizedBox(width: 3),
-              const Text('Suhu ', style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary)),
-              Text(
-                '${v.tempComma}°C',
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-            ],
+          const Icon(
+            Icons.monitor_heart_outlined,
+            size: 16,
+            color: AppColors.textSubtle,
           ),
-          _dot(),
-          _vitalText('Nadi', '${v.heartRate}', ' x/m', boldVal: true),
-          _dot(),
-          _vitalText('SpO2', '${v.spo2}%', '', boldVal: false),
+          const SizedBox(width: 4),
+          Text(
+            patient.isVerified
+                ? 'TTV tidak tercatat pada assessment'
+                : 'TTV belum diukur',
+            style: const TextStyle(
+              fontSize: 12.5,
+              color: AppColors.textSecondary,
+            ),
+          ),
         ],
       );
     }
-
-    if (patient.priority == TriagePriority.green) {
-      return Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          _vitalText('SpO2', '${v.spo2}%', '', boldVal: true),
-          _dot(),
-          _vitalText('TD', v.bpValue, '', boldVal: true),
-          _dot(),
-          _vitalText('Nadi', '${v.heartRate}', ' x/m', boldVal: false),
-        ],
-      );
-    }
-
     return Wrap(
       spacing: 8,
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.monitor_heart_outlined, size: 16, color: AppColors.navyDark),
-            const SizedBox(width: 4),
-            const Text('SpO2 ', style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary)),
-            Text(
-              '${v.spo2}%',
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w800,
-                color: AppColors.textPrimary,
-              ),
-            ),
-          ],
-        ),
+        _vitalText('SpO2', v.spo2Display, ''),
         _dot(),
-        _vitalText('Nadi', '${v.heartRate}', ' x/m', boldVal: true),
+        _vitalText('TD', v.bpDisplay, ''),
         _dot(),
-        _vitalText('RR', '${v.respiratoryRate}', ' x/m', highlightBlue: v.respiratoryRate > 24),
+        _vitalText('Nadi', v.hrDisplay, ' x/m', boldVal: true),
+        _dot(),
+        _vitalText('RR', v.rrDisplay, ' x/m'),
+        _dot(),
+        _vitalText('Suhu', v.tempDisplay, ''),
       ],
     );
   }

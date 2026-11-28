@@ -1,5 +1,16 @@
 # Known issues
 
+STT increment incomplete: model checksum/recovery, lifecycle cancellation and
+cleanup, recording duration limits and on_device_stt provenance still needed.
+Recording-derived submissions now carry on_device_stt; full model provenance and
+physical STT checks remain pending.
+
+Live-screen refactor remains partial: worklist reads only first 50 encounters;
+partial-item failures can hide records; registration/transcript retry idempotency
+needs work. Clinical form still needs full metadata-preserving vital editing,
+review of all extracted findings, and removal of unsourced vital status thresholds.
+Legacy SATUSEHAT preview code retained but screen now displays unavailable only.
+
 Biometric refresh storage uses application-level authentication gate, not hardware
 authentication-bound access. iOS signing/entitlements and sensor acceptance untested.
 

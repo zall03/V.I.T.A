@@ -1,5 +1,16 @@
 # Project status
 
+Android STT debug APK now builds. Recording-derived text carries on_device_stt;
+device acceptance and model integrity/lifecycle work remain open.
+
+Android recording increment PARTIAL: record WAV 16kHz mono + whisper_ggml 2.10.0
+Base multilingual Indonesian transcription added to step 2. New APK BLOCKED by
+unaccepted NDK 29.0.13113456 license. Previous APK has no recording feature.
+
+2026-11-28: Original Flutter screens now bind to backend worklist/profile and clinical
+flow. PARTIALLY COMPLETED: analyze, 3 tests and debug APK pass; actual DB/mobile E2E
+not tested. Earlier statements about ClinicalWorkspace default are superseded.
+
 Biometric mobile integration added, application-gated secure token storage and refresh.
 Android debug build/analyze/3 tests pass; actual sensor/iOS validation NOT TESTED.
 See BIOMETRIC_LOGIN.md for security limits and acceptance steps.

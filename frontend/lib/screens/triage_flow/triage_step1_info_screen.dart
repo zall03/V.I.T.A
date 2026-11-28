@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+
 import '../../core/constants/app_colors.dart';
-import '../../models/triage_enums.dart';
 import '../../providers/triage_provider.dart';
 import '../../widgets/vita_step_app_bar.dart';
 import '../profile/nurse_profile_screen.dart';
@@ -17,9 +17,9 @@ class TriageStep1InfoScreen extends StatefulWidget {
 
 class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
   final _nameController = TextEditingController();
-  String _gender = 'Laki-laki';
-  IITTAgeGroup _ageGroup = IITTAgeGroup.adult;
-  String _incidentCategory = 'Non-Trauma';
+  String _gender = 'male';
+  bool _creating = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -27,32 +27,38 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
     super.dispose();
   }
 
-  void _proceedToVoice() {
-    final queueNum = widget.provider.nextQueueNumber;
-    final age = _ageGroup == IITTAgeGroup.adult ? 45 : 8;
-
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => TriageStep2VoiceScreen(
-          provider: widget.provider,
-          queueNumber: queueNum,
-          patientName: _nameController.text.trim().isEmpty
-              ? 'Pasien $queueNum'
-              : _nameController.text.trim(),
-          gender: _gender,
-          ageYears: age,
-          ageGroup: _ageGroup,
-          caseType: _incidentCategory,
+  Future<void> _proceedToTranscript() async {
+    setState(() {
+      _creating = true;
+      _error = null;
+    });
+    try {
+      final patient = await widget.provider.startTriage(
+        fullName: _nameController.text,
+        sex: _gender,
+      );
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => TriageStep2VoiceScreen(
+            provider: widget.provider,
+            patient: patient,
+          ),
         ),
-      ),
-    );
+      );
+      if (!mounted) return;
+      await widget.provider.refresh();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = widget.provider.friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _creating = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final queueNum = widget.provider.nextQueueNumber;
-
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: VitaStepAppBar(
@@ -77,49 +83,14 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'LANGKAH 1 DARI 4 (25%)',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.primaryDeep,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryTint,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: const BoxDecoration(
-                                color: AppColors.primaryBlue,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            const Text(
-                              'Sistem Siap',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.navyDark,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                  const Text(
+                    'LANGKAH 1 DARI 4 (25%)',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.primaryDeep,
+                      letterSpacing: 0.4,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   const Text(
@@ -133,7 +104,7 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Pilih kategori usia pasien lalu tekan tombol rekam suara.',
+                    'Nama boleh dikosongkan untuk kondisi darurat. Nomor antrean dan encounter dibuat otomatis oleh server.',
                     style: TextStyle(
                       fontSize: 13.5,
                       color: AppColors.textSecondary,
@@ -141,9 +112,8 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
                     ),
                   ),
                   const SizedBox(height: 20),
-                  // ID DARURAT OTOMATIS
                   const Text(
-                    'ID DARURAT OTOMATIS',
+                    'NOMOR ANTREAN OTOMATIS',
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
@@ -155,42 +125,29 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 13),
+                      horizontal: 14,
+                      vertical: 13,
+                    ),
                     decoration: BoxDecoration(
                       color: AppColors.primaryTintSoft,
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: AppColors.border),
                     ),
-                    child: Row(
+                    child: const Row(
                       children: [
-                        const Icon(Icons.badge_outlined,
-                            color: AppColors.primaryDeep, size: 22),
-                        const SizedBox(width: 10),
-                        Text(
-                          'Pasien $queueNum',
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.navyDark,
-                          ),
+                        Icon(
+                          Icons.confirmation_number_outlined,
+                          color: AppColors.primaryDeep,
+                          size: 22,
                         ),
-                        const SizedBox(width: 10),
+                        SizedBox(width: 10),
                         Expanded(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: AppColors.borderLight),
-                            ),
-                            child: const Text(
-                              'Otomatis dibuat oleh sistem',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: AppColors.textSecondary,
-                              ),
-                              overflow: TextOverflow.ellipsis,
+                          child: Text(
+                            'Dibuat saat tombol daftar ditekan. Nomor unik berasal dari encounter server.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: AppColors.navyDark,
+                              height: 1.35,
                             ),
                           ),
                         ),
@@ -198,12 +155,11 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
                     ),
                   ),
                   const SizedBox(height: 18),
-                  // NAMA / NIK (OPSIONAL)
                   const Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'NAMA / NIK (OPSIONAL)',
+                        'NAMA PASIEN (OPSIONAL)',
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
@@ -212,7 +168,7 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
                         ),
                       ),
                       Text(
-                        'Bisa Menyusul',
+                        'Bisa menyusul',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppColors.textSecondary,
@@ -224,12 +180,18 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
                   const SizedBox(height: 8),
                   TextField(
                     controller: _nameController,
+                    textInputAction: TextInputAction.done,
                     decoration: InputDecoration(
                       hintText: 'Kosongkan jika kondisi darurat',
                       hintStyle: const TextStyle(
-                          color: AppColors.textSubtle, fontSize: 14),
-                      suffixIcon: const Icon(Icons.emergency_outlined,
-                          size: 18, color: AppColors.textSecondary),
+                        color: AppColors.textSubtle,
+                        fontSize: 14,
+                      ),
+                      suffixIcon: const Icon(
+                        Icons.emergency_outlined,
+                        size: 18,
+                        color: AppColors.textSecondary,
+                      ),
                       filled: true,
                       fillColor: Colors.white,
                       border: OutlineInputBorder(
@@ -243,21 +205,28 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                         borderSide: const BorderSide(
-                            color: AppColors.primaryBlue, width: 1.5),
+                          color: AppColors.primaryBlue,
+                          width: 1.5,
+                        ),
                       ),
                       contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 14),
+                        horizontal: 14,
+                        vertical: 14,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 8),
                   const Row(
                     children: [
-                      Icon(Icons.verified_user_outlined,
-                          size: 15, color: AppColors.textSecondary),
+                      Icon(
+                        Icons.info_outline_rounded,
+                        size: 15,
+                        color: AppColors.textSecondary,
+                      ),
                       SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          'Bisa diisi belakangan oleh petugas admisi.',
+                          'Identitas disimpan sebagai sementara sampai admisi melengkapi data.',
                           style: TextStyle(
                             fontSize: 12,
                             color: AppColors.textSecondary,
@@ -267,7 +236,6 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
                     ],
                   ),
                   const SizedBox(height: 18),
-                  // JENIS KELAMIN (Segmented Control matching halaman tambah triase - Laki-laki & Pediatrik.png)
                   const Text(
                     'JENIS KELAMIN',
                     style: TextStyle(
@@ -287,79 +255,64 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
                     child: Row(
                       children: [
                         Expanded(
-                            child:
-                                _genderSegment('Laki-laki', Icons.male_rounded)),
+                          child: _genderSegment(
+                            'Laki-laki',
+                            'male',
+                            Icons.male_rounded,
+                          ),
+                        ),
                         const SizedBox(width: 4),
                         Expanded(
-                            child: _genderSegment(
-                                'Perempuan', Icons.female_rounded)),
+                          child: _genderSegment(
+                            'Perempuan',
+                            'female',
+                            Icons.female_rounded,
+                          ),
+                        ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 18),
-                  // KELOMPOK USIA (PROTOKOL IITT) *
-                  const Text(
-                    'KELOMPOK USIA (PROTOKOL IITT) *',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.navyDark,
-                      letterSpacing: 0.4,
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.borderLight),
+                    ),
+                    child: const Text(
+                      'Tanggal lahir belum dikumpulkan pada alur ini. Usia pasien akan tampil "belum diisi" sampai data admisi tersedia.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                        height: 1.4,
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _ageGroupCard(
-                          group: IITTAgeGroup.adult,
-                          title: 'DEWASA',
-                          range: '≥ 12 Tahun',
-                          desc: 'Protokol Dewasa',
-                          scoreLabel: 'Skor MEWS / ATS\nDewasa',
+                  if (_error != null) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF3F3),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFF3C4C4)),
+                      ),
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Color(0xFF7A271A),
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _ageGroupCard(
-                          group: IITTAgeGroup.pediatric,
-                          title: 'ANAK',
-                          range: '< 12 Tahun',
-                          desc: 'Protokol Anak',
-                          scoreLabel: 'Skor PEWS Anak',
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  // KATEGORI INSIDEN CEPAT (OPSIONAL) (matching Kategori Insiden Cepat _ Interactive.png)
-                  const Text(
-                    'KATEGORI INSIDEN CEPAT (OPSIONAL)',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textSecondary,
-                      letterSpacing: 0.4,
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      _incidentChip(
-                          'Trauma Berat', Icons.personal_injury_outlined),
-                      _incidentChip(
-                          'Non-Trauma', Icons.monitor_heart_outlined),
-                      _incidentChip(
-                          'Rujukan Luar', Icons.local_hospital_outlined),
-                    ],
-                  ),
+                  ],
                 ],
               ),
             ),
           ),
-          // Sticky Bottom Button
           Container(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
             decoration: const BoxDecoration(
@@ -379,21 +332,46 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  onPressed: _proceedToVoice,
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.mic_none_rounded, size: 20),
-                      SizedBox(width: 8),
-                      Text(
-                        'Lanjut ke Rekam Suara',
-                        style: TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w700),
-                      ),
-                      SizedBox(width: 8),
-                      Icon(Icons.arrow_forward_rounded, size: 20),
-                    ],
-                  ),
+                  onPressed: _creating ? null : _proceedToTranscript,
+                  child: _creating
+                      ? const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            ),
+                            SizedBox(width: 10),
+                            Text(
+                              'Mendaftarkan pasien...',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        )
+                      : const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.edit_note_rounded, size: 20),
+                            SizedBox(width: 8),
+                            Flexible(child: Text(
+                              'Daftarkan & Lanjut ke Transkrip',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            )),
+                            SizedBox(width: 8),
+                            Icon(Icons.arrow_forward_rounded, size: 20),
+                          ],
+                        ),
                 ),
               ),
             ),
@@ -403,10 +381,10 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
     );
   }
 
-  Widget _genderSegment(String label, IconData icon) {
-    final isSelected = _gender == label;
+  Widget _genderSegment(String label, String value, IconData icon) {
+    final isSelected = _gender == value;
     return InkWell(
-      onTap: () => setState(() => _gender = label),
+      onTap: () => setState(() => _gender = value),
       borderRadius: BorderRadius.circular(10),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
@@ -428,127 +406,6 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
               label,
               style: TextStyle(
                 fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: isSelected ? Colors.white : AppColors.navyDark,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _ageGroupCard({
-    required IITTAgeGroup group,
-    required String title,
-    required String range,
-    required String desc,
-    required String scoreLabel,
-  }) {
-    final isSelected = _ageGroup == group;
-    return InkWell(
-      onTap: () => setState(() => _ageGroup = group),
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: isSelected ? AppColors.primaryTintSoft : Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isSelected ? AppColors.primaryDeep : AppColors.border,
-            width: isSelected ? 1.8 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: isSelected
-                        ? AppColors.primaryDeep
-                        : AppColors.textSecondary,
-                  ),
-                ),
-                Icon(
-                  isSelected
-                      ? Icons.check_circle_rounded
-                      : Icons.circle_outlined,
-                  size: 20,
-                  color:
-                      isSelected ? AppColors.primaryDeep : AppColors.border,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              range,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w900,
-                color:
-                    isSelected ? AppColors.primaryDeep : AppColors.navyDark,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              desc,
-              style: const TextStyle(
-                fontSize: 12.5,
-                color: AppColors.textSecondary,
-              ),
-            ),
-            const Divider(height: 20, color: AppColors.borderLight),
-            Text(
-              scoreLabel,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: isSelected
-                    ? AppColors.primaryDeep
-                    : AppColors.textSecondary,
-                height: 1.3,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _incidentChip(String label, IconData icon) {
-    final isSelected = _incidentCategory == label;
-    return InkWell(
-      onTap: () => setState(() => _incidentCategory = label),
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: isSelected ? AppColors.primaryDeep : Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: isSelected ? AppColors.primaryDeep : AppColors.navyDark,
-            width: 1.2,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 17,
-              color: isSelected ? Colors.white : AppColors.primaryBlue,
-            ),
-            const SizedBox(width: 7),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
                 fontWeight: FontWeight.w700,
                 color: isSelected ? Colors.white : AppColors.navyDark,
               ),

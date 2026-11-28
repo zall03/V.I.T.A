@@ -16,7 +16,7 @@ class TestTriageProvider extends TriageProvider {
 
 void main() {
   testWidgets(
-    'Password Login, Nurse Profile, Riwayat Archive, and 4-Step Flow',
+    'Password login opens empty server worklist without demo records',
     (WidgetTester tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -57,20 +57,18 @@ void main() {
       await tester.ensureVisible(find.text('Mulai Shift'));
       await tester.tap(find.text('Mulai Shift'));
       await tester.pumpAndSettle();
-      expect(find.text('Monitor TV Ruang Tunggu IGD • Aktif'), findsOneWidget);
+      expect(find.text('Papan Antrean Ruang Tunggu'), findsOneWidget);
+      expect(find.text('Belum ada pasien di antrean'), findsOneWidget);
 
       // 2. Open Nurse Profile & toggle Edit Data
       await tester.tap(
-        find.image(const AssetImage('assets/images/profil.png')).first,
+        find.byType(CircleAvatar).first,
       );
       await tester.pumpAndSettle();
       expect(find.text('Profil Perawat IGD'), findsOneWidget);
 
-      await tester.tap(find.text('✎ Edit Data'));
-      await tester.pumpAndSettle();
-      expect(find.text('✓ Simpan'), findsOneWidget);
-      await tester.tap(find.text('✓ Simpan'));
-      await tester.pump(const Duration(seconds: 10));
+      expect(find.text('DATA AKUN & FASILITAS'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Antrean IGD'));
       await tester.pumpAndSettle(const Duration(seconds: 5));
@@ -79,27 +77,15 @@ void main() {
       await tester.tap(find.text('Riwayat'));
       await tester.pumpAndSettle();
       expect(find.text('Riwayat Triase'), findsWidgets);
-      await tester.tap(find.text('#036'));
-      await tester.pumpAndSettle();
-      expect(find.text('Arsip Riwayat #036'), findsOneWidget);
-      expect(find.text('HTTP 201 Created ✓'), findsOneWidget);
-      await tester.tap(find.text('← Kembali ke Daftar Riwayat IGD'));
-      await tester.pumpAndSettle();
+      expect(find.text('Belum ada riwayat terverifikasi'), findsOneWidget);
+      expect(find.text('#036'), findsNothing);
+      expect(find.text('HTTP 201 Created ✓'), findsNothing);
 
       // 4. Open Triase Baru -> Step 1 -> Step 2 (Inline Edit Teks) -> Step 3
       await tester.tap(find.text('Triase Baru'));
       await tester.pumpAndSettle();
-      expect(find.text('KATEGORI INSIDEN CEPAT (OPSIONAL)'), findsOneWidget);
-
-      await tester.tap(find.text('Lanjut ke Rekam Suara'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Edit Teks'));
-      await tester.pumpAndSettle();
-      expect(find.text('✓ Simpan Teks'), findsOneWidget);
-
-      await tester.tap(find.text('Ekstrak ke Form'));
-      await tester.pumpAndSettle();
-      expect(find.text('6 Parameter Klinis'), findsOneWidget);
+      expect(find.text('Informasi Awal Pasien'), findsOneWidget);
+      expect(find.text('Daftarkan & Lanjut ke Transkrip'), findsOneWidget);
     },
   );
 }

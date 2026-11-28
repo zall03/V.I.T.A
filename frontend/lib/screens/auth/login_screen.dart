@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/constants/app_colors.dart';
+import '../../core/api/vita_api.dart';
 import '../../providers/triage_provider.dart';
 import '../main_navigation_screen.dart';
 
@@ -18,14 +19,6 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _isDropdownOpen = false;
   bool _showPin = false;
   late final TextEditingController _nurseIdController;
-  final List<TextEditingController> _pinControllers = [
-    TextEditingController(text: '4'),
-    TextEditingController(text: '8'),
-    TextEditingController(text: '2'),
-    TextEditingController(text: '6'),
-  ];
-  final List<FocusNode> _pinFocusNodes = List.generate(4, (_) => FocusNode());
-  int _activePinIndex = 3;
   final _passwordController = TextEditingController();
   bool _busy = false;
   bool _enableBiometrics = false;
@@ -35,36 +28,30 @@ class _LoginScreenState extends State<LoginScreen> {
     super.initState();
     _selectedShift = widget.provider.selectedShift;
     _nurseIdController = TextEditingController();
-    for (int i = 0; i < 4; i++) {
-      _pinFocusNodes[i].addListener(() {
-        if (_pinFocusNodes[i].hasFocus && mounted) {
-          setState(() => _activePinIndex = i);
-        }
-      });
-    }
   }
 
   @override
   void dispose() {
     _nurseIdController.dispose();
     _passwordController.dispose();
-    for (final c in _pinControllers) {
-      c.dispose();
-    }
-    for (final f in _pinFocusNodes) {
-      f.dispose();
-    }
     super.dispose();
   }
 
   Future<void> _handleStartShift() async {
     if (_busy) return;
+    final identifier = _nurseIdController.text.trim();
+    final password = _passwordController.text;
+    if (identifier.isEmpty || password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Isi email atau ID perawat dan password.'),
+        ),
+      );
+      return;
+    }
     setState(() => _busy = true);
     try {
-      await widget.provider.login(
-        _nurseIdController.text.trim(),
-        _passwordController.text,
-      );
+      await widget.provider.login(identifier, password);
       if (_enableBiometrics) {
         try {
           await widget.provider.api.enableBiometrics();
@@ -80,13 +67,18 @@ class _LoginScreenState extends State<LoginScreen> {
           }
         }
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(() => _busy = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              'Login gagal. Periksa ID akun/email, password, dan koneksi.',
+              error is ApiFailure &&
+                      (error.status == 400 ||
+                          error.status == 401 ||
+                          error.status == 422)
+                  ? 'Email, ID perawat, atau password tidak benar.'
+                  : widget.provider.friendlyError(error),
             ),
           ),
         );
@@ -96,7 +88,6 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
     setState(() => _busy = false);
     widget.provider.setShift(_selectedShift);
-    widget.provider.setNurseId(_nurseIdController.text);
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (_) => MainNavigationScreen(provider: widget.provider),
@@ -113,8 +104,7 @@ class _LoginScreenState extends State<LoginScreen> {
         await widget.provider.api.logout();
         throw StateError('nurse_required');
       }
-      widget.provider.identity = identity;
-      widget.provider.setNurseId(identity['id'] as String);
+      await widget.provider.adoptIdentity(identity);
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
@@ -133,103 +123,6 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  void unusedDemoFingerprintModal() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-        padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(28),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.14),
-              blurRadius: 24,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 84,
-                height: 84,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppColors.primaryTint,
-                  border: Border.all(color: AppColors.primaryBorder, width: 2),
-                ),
-                child: Center(
-                  child: Container(
-                    width: 62,
-                    height: 62,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: AppColors.primaryBlue,
-                    ),
-                    child: const Icon(
-                      Icons.fingerprint_rounded,
-                      color: Colors.white,
-                      size: 36,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-              const Text(
-                '✓ Sidik Jari Perawat Terverifikasi',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.navyDark,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '${widget.provider.nurseFullName} • ID: ${_nurseIdController.text}\n$_selectedShift',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: 22),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primaryBlue,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    _handleStartShift();
-                  },
-                  child: const Text(
-                    'Masuk ke Antrean Triase IGD →',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   @override
@@ -260,7 +153,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ],
                 ),
                 child: Image.asset(
-                  'assets/images/logo_vita.png',
+                  'assets/images/logo_vita(1).png',
                   fit: BoxFit.contain,
                 ),
               ),
@@ -285,7 +178,6 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
               const SizedBox(height: 18),
-              // Registered Nurse ID Banner (matching Login - 1. Ketik ID Perawat.png)
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(
@@ -296,10 +188,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   color: AppColors.primaryPillBg,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Text(
-                  '✓ ID Perawat ${_nurseIdController.text} Terdaftar • Ketuk Kotak PIN di Bawah',
+                child: const Text(
+                  'Masuk dengan email akun atau ID perawat (UUID)',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
                     color: AppColors.primaryDeep,
@@ -437,7 +329,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ],
                     const SizedBox(height: 18),
                     const Text(
-                      'ID PERAWAT',
+                      'EMAIL / ID PERAWAT',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,
@@ -467,7 +359,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           Expanded(
                             child: TextField(
                               controller: _nurseIdController,
-                              onChanged: (_) => setState(() {}),
+                              enabled: !_busy,
                               style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
@@ -476,16 +368,16 @@ class _LoginScreenState extends State<LoginScreen> {
                               decoration: const InputDecoration(
                                 border: InputBorder.none,
                                 isDense: true,
+                                hintText: 'nama@contoh.id atau UUID',
+                                hintStyle: TextStyle(
+                                  fontSize: 14,
+                                  color: AppColors.textSubtle,
+                                ),
                                 contentPadding: EdgeInsets.symmetric(
                                   vertical: 14,
                                 ),
                               ),
                             ),
-                          ),
-                          const Icon(
-                            Icons.verified_outlined,
-                            color: AppColors.primaryBlue,
-                            size: 20,
                           ),
                         ],
                       ),
@@ -538,70 +430,11 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 10),
                     TextField(
                       controller: _passwordController,
+                      enabled: !_busy,
                       obscureText: !_showPin,
                       decoration: const InputDecoration(
                         labelText: 'Password akun',
                         border: OutlineInputBorder(),
-                      ),
-                    ),
-                    Offstage(
-                      offstage: true,
-                      child: Row(
-                        children: List.generate(4, (index) {
-                          final isActive = _activePinIndex == index;
-                          final obscureBox =
-                              !_showPin ||
-                              (index == 3 && !_pinFocusNodes[3].hasFocus);
-                          return Expanded(
-                            child: Padding(
-                              padding: EdgeInsets.only(
-                                right: index < 3 ? 10 : 0,
-                              ),
-                              child: Container(
-                                height: 54,
-                                decoration: BoxDecoration(
-                                  color: isActive
-                                      ? Colors.white
-                                      : AppColors.inputFill,
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: isActive
-                                        ? AppColors.primaryBlue
-                                        : AppColors.border,
-                                    width: isActive ? 2 : 1,
-                                  ),
-                                ),
-                                alignment: Alignment.center,
-                                child: TextField(
-                                  controller: _pinControllers[index],
-                                  focusNode: _pinFocusNodes[index],
-                                  textAlign: TextAlign.center,
-                                  keyboardType: TextInputType.number,
-                                  maxLength: 1,
-                                  obscureText: obscureBox,
-                                  obscuringCharacter: '•',
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.textPrimary,
-                                  ),
-                                  decoration: const InputDecoration(
-                                    counterText: '',
-                                    border: InputBorder.none,
-                                    isDense: true,
-                                  ),
-                                  onTap: () =>
-                                      setState(() => _activePinIndex = index),
-                                  onChanged: (val) {
-                                    if (val.isNotEmpty && index < 3) {
-                                      _pinFocusNodes[index + 1].requestFocus();
-                                    }
-                                  },
-                                ),
-                              ),
-                            ),
-                          );
-                        }),
                       ),
                     ),
                   ],

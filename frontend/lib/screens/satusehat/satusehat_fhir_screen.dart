@@ -144,12 +144,20 @@ class _SatusehatFhirScreenState extends State<SatusehatFhirScreen> {
   }
 
   void _sendToSandbox() {
-    widget.provider.markSatusehatSynced(widget.patient.id);
-    setState(() => _isSentSuccess = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Integrasi SATUSEHAT belum tersedia.')),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('SATUSEHAT')),
+      body: const Center(child: Text('Integrasi SATUSEHAT belum tersedia.')),
+    );
+  }
+
+  Widget legacyPreview(BuildContext context) {
     final p = widget.patient;
     final jsonString = _buildJsonForTab(_selectedTab);
     final byteSize = utf8.encode(jsonString).length;

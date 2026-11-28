@@ -1,32 +1,25 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
+import 'dart:io';
+import 'dart:async';
+import 'package:record/record.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:whisper_ggml/whisper_ggml.dart';
+
 import '../../core/constants/app_colors.dart';
 import '../../models/patient_triage.dart';
-import '../../models/triage_enums.dart';
 import '../../providers/triage_provider.dart';
 import '../../widgets/vita_step_app_bar.dart';
-import '../../widgets/waveform_visualizer.dart';
 import '../profile/nurse_profile_screen.dart';
 import 'triage_step3_verify_screen.dart';
 
 class TriageStep2VoiceScreen extends StatefulWidget {
   final TriageProvider provider;
-  final String queueNumber;
-  final String patientName;
-  final String gender;
-  final int ageYears;
-  final IITTAgeGroup ageGroup;
-  final String caseType;
+  final PatientTriage patient;
 
   const TriageStep2VoiceScreen({
     super.key,
     required this.provider,
-    required this.queueNumber,
-    required this.patientName,
-    required this.gender,
-    required this.ageYears,
-    required this.ageGroup,
-    this.caseType = 'Non-Trauma',
+    required this.patient,
   });
 
   @override
@@ -34,137 +27,181 @@ class TriageStep2VoiceScreen extends StatefulWidget {
 }
 
 class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen> {
-  bool _isRecording = false;
-  bool _isEditMode = false;
-  int _elapsedSeconds = 24;
-  Timer? _timer;
-
   late final TextEditingController _transcriptController;
+  bool _extracting = false;
+  String? _status;
+  String? _error;
+  final _recorder = AudioRecorder();
+  final _whisper = WhisperController();
+  bool _recording = false;
+  bool _speechBusy = false;
+  String? _audioPath;
+  String _source = 'manual_text';
+  Timer? _recordingLimit;
 
-  static const String _partialRecordingTranscript =
-      '“Pasien laki-laki 45 tahun, keluhan nyeri dada berat menjalar ke lengan kiri dan sesak napas sejak 30 menit lalu...”';
+  Future<void> _toggleMicrophone() async {
+    if (_speechBusy || _extracting) return;
+    setState(() { _speechBusy = true; _error = null; });
+    try {
+      if (_recording) {
+        _recordingLimit?.cancel();
+        final path = await _recorder.stop();
+        if (!mounted) return;
+        setState(() => _recording = false);
+        if (path == null) throw StateError('recording_unavailable');
+        final result = await _whisper.transcribe(
+          model: WhisperModel.base, audioPath: path, lang: 'id',
+          noContext: true,
+        );
+        if (!mounted) return;
+        final text = result?.transcription.text.trim() ?? '';
+        if (text.isEmpty) throw StateError('empty_transcript');
+        _transcriptController.text = [_transcriptController.text.trim(), text]
+            .where((part) => part.isNotEmpty).join('\n');
+        _source = 'on_device_stt';
+      } else {
+        final modelPath = await _whisper.getPath(WhisperModel.base);
+        if (!await File(modelPath).exists()) {
+          if (!mounted) return;
+          final consent = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+            title: const Text('Unduh model suara'),
+            content: const Text('Model Base multilingual membutuhkan sekitar 150 MB unduhan dan ruang penyimpanan. Setelah terpasang, transkripsi berjalan lokal tanpa internet. Unduh sekarang?'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Unduh')),
+            ],
+          ));
+          if (consent != true) return;
+          await _whisper.downloadModel(WhisperModel.base);
+        }
+        if (!mounted) return;
+        if (!await _recorder.hasPermission()) throw StateError('microphone_permission_denied');
+        final directory = await getTemporaryDirectory();
+        _audioPath = '${directory.path}/vita-${DateTime.now().microsecondsSinceEpoch}.wav';
+        await _recorder.start(const RecordConfig(encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1), path: _audioPath!);
+        if (!mounted) { await _recorder.cancel(); return; }
+        setState(() => _recording = true);
+        _recordingLimit = Timer(const Duration(minutes: 2), () {
+          if (mounted && _recording && !_speechBusy) _toggleMicrophone();
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Rekam/transkripsi gagal. Periksa izin mikrofon, unduhan model, dan ruang penyimpanan. Input manual tetap tersedia.');
+    } finally {
+      if (!_recording && _audioPath != null) {
+        final audio = File(_audioPath!);
+        if (await audio.exists()) await audio.delete();
+        _audioPath = null;
+      }
+      if (mounted) setState(() => _speechBusy = false);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _transcriptController = TextEditingController(
-      text:
-          '“Pasien laki-laki 45 tahun, keluhan nyeri dada berat menjalar ke lengan kiri dan sesak napas sejak 30 menit lalu. Tensi 150 per 95, nadi 118, RR 28, saturasi oksigen 89 persen, suhu 36,8, kesadaran sadar penuh.”',
+      text: widget.patient.originalTranscript,
     );
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _recordingLimit?.cancel();
+    _recorder.dispose();
     _transcriptController.dispose();
     super.dispose();
   }
 
-  void _toggleRecording() {
-    if (_isEditMode) {
-      setState(() => _isEditMode = false);
-      _startRecording();
+  Future<void> _extractWithAi() async {
+    final transcript = _transcriptController.text.trim();
+    if (transcript.isEmpty) {
+      setState(() => _error = 'Isi transkrip terlebih dahulu.');
       return;
     }
-    if (_isRecording) {
-      _stopRecording();
-    } else {
-      _startRecording();
-    }
-  }
-
-  void _startRecording() {
-    _timer?.cancel();
     setState(() {
-      _isEditMode = false;
-      _isRecording = true;
-      _elapsedSeconds = 9;
+      _extracting = true;
+      _status = 'Menyimpan transkrip...';
+      _error = null;
     });
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        setState(() => _elapsedSeconds++);
-      }
-    });
-  }
-
-  void _stopRecording() {
-    _timer?.cancel();
-    setState(() {
-      _isRecording = false;
-      if (_elapsedSeconds < 12) _elapsedSeconds = 24;
-    });
-  }
-
-  void _toggleInlineEditMode() {
-    if (_isRecording) _stopRecording();
-    setState(() {
-      _isEditMode = !_isEditMode;
-    });
-    if (!_isEditMode) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Perubahan teks transkripsi disimpan.'),
-          duration: Duration(seconds: 2),
-        ),
+    try {
+      final result = await widget.provider.extractTranscript(
+        widget.patient.encounterId,
+        transcript,
+        source: _source,
+        onStatus: (status) {
+          if (mounted) setState(() => _status = status);
+        },
       );
+      if (!mounted) return;
+      final data = result['data'];
+      _openVerification(
+        extractedData: data is Map
+            ? Map<String, dynamic>.from(data)
+            : null,
+        extractionId: result['id'] as String?,
+        transcript: transcript,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error =
+            '${widget.provider.friendlyError(error)} Anda tetap dapat mengisi form secara manual.';
+      });
+    } finally {
+      if (mounted) setState(() => _extracting = false);
     }
   }
 
-  void _extractToForm() {
-    final draft = PatientTriage(
-      id: widget.queueNumber.replaceAll('#', ''),
-      queueNumber: widget.queueNumber,
-      name: widget.patientName,
-      ageYears: widget.ageYears,
-      gender: widget.gender,
-      ageGroup: widget.ageGroup,
-      caseType: widget.caseType,
-      arrivalTime: 'Baru saja',
-      priority: TriagePriority.red,
-      chiefComplaint:
-          'Nyeri dada berat menjalar ke lengan kiri & sesak napas (30 mnt)',
-      painScaleNrs: null,
-      isOfflineArchive: !widget.provider.isOnline,
-      originalTranscript: _transcriptController.text.trim(),
-      objectiveTriggers: const [
-        'SpO2 89% (Oksigen kritis di bawah 90%)',
-        'Nyeri dada berat & sesak napas (Risiko kardiorespirasi tinggi)',
-        'RR 28 x/mnt & Nadi 118 x/mnt di atas ambang takikardia/takipnea',
-      ],
-      vitals: VitalsData(
-        systolicBp: 150,
-        diastolicBp: 95,
-        heartRate: 118,
-        respiratoryRate: 28,
-        spo2: 89,
-        temperatureC: 36.8,
-        avpu: 'Sadar Penuh (Alert / A)',
-      ),
+  Future<void> _openManualForm() async {
+    final transcript = _transcriptController.text.trim();
+    if (transcript.isEmpty) {
+      setState(() => _error = 'Isi transkrip terlebih dahulu.');
+      return;
+    }
+    setState(() => _extracting = true);
+    try {
+      await widget.provider.saveManualTranscript(widget.patient.encounterId, transcript, source: _source);
+      if (!mounted) return;
+    } catch (error) {
+      if (mounted) setState(() => _error = widget.provider.friendlyError(error));
+      return;
+    } finally {
+      if (mounted) setState(() => _extracting = false);
+    }
+    _openVerification(
+      extractedData: null,
+      extractionId: null,
+      transcript: transcript,
     );
+  }
 
+  void _openVerification({
+    required Map<String, dynamic>? extractedData,
+    required String? extractionId,
+    required String transcript,
+  }) {
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => TriageStep3VerifyScreen(
           provider: widget.provider,
-          draftPatient: draft,
+          patient: widget.patient,
+          extractedData: extractedData,
+          extractionId: extractionId,
+          transcript: transcript,
         ),
       ),
     );
   }
 
-  String _formatTime(int sec) {
-    final m = (sec ~/ 60).toString().padLeft(2, '0');
-    final s = (sec % 60).toString().padLeft(2, '0');
-    return '$m:$s';
-  }
-
   @override
   Widget build(BuildContext context) {
+    final p = widget.patient;
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: VitaStepAppBar(
-        title: 'Rekam Suara Triase',
+        title: 'Transkrip Triase',
         stepText: 'Langkah 2/4',
         progress: 0.50,
         onProfileTap: () {
@@ -178,49 +215,12 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen> {
       ),
       body: Column(
         children: [
-          // Top Offline STT + Gemini NER status bar
-          Container(
-            margin: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: BoxDecoration(
-              color: AppColors.primaryTint,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.primaryBorder),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Flexible(
-                  child: Text(
-                    '🎙 Offline STT (Noise Filter IGD)',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.navyDark,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  _isRecording
-                      ? '🎙 Sedang Merekam Suara...'
-                      : '✨ Google Gemini NER (4/4)',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primaryBlue,
-                  ),
-                ),
-              ],
-            ),
-          ),
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Patient Info Card
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(14),
@@ -233,46 +233,29 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Row(
-                              children: [
-                                const Icon(Icons.badge_outlined,
-                                    size: 18, color: AppColors.primaryDeep),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'Pasien ${widget.queueNumber}',
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.navyDark,
-                                  ),
-                                ),
-                              ],
+                            const Icon(
+                              Icons.badge_outlined,
+                              size: 18,
+                              color: AppColors.primaryDeep,
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: AppColors.primaryTint,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
+                            const SizedBox(width: 6),
+                            Expanded(
                               child: Text(
-                                _isEditMode
-                                    ? '✓ Rekaman Selesai'
-                                    : 'Menunggu Ekstraksi',
+                                '${p.queueNumber} • ${p.displayName}',
                                 style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.primaryBlue,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.navyDark,
                                 ),
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          '${widget.gender}, ${widget.ageGroup.label}  •  Kasus Darurat ${widget.caseType}',
+                          '${p.gender} • ${p.ageLabel} • ${p.handlingStatus}',
                           style: const TextStyle(
                             fontSize: 12.5,
                             color: AppColors.textSecondary,
@@ -282,208 +265,127 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  // Real-time Transcription Card (supports Inline Edit Mode matching Mode Edit Teks.png)
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 220),
+                  Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: _isEditMode
-                          ? AppColors.primaryTintSoft
-                          : Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: _isEditMode
-                            ? AppColors.primaryBlue
-                            : AppColors.borderLight,
-                        width: _isEditMode ? 1.8 : 1,
-                      ),
+                      color: AppColors.primaryTint,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.primaryBorder),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Expanded(
-                              child: Row(
-                                children: [
-                                  Icon(Icons.record_voice_over_outlined,
-                                      size: 19, color: AppColors.primaryDeep),
-                                  SizedBox(width: 6),
-                                  Flexible(
-                                    child: Text(
-                                      'Transkripsi Suara (Real-time)',
-                                      style: TextStyle(
-                                        fontSize: 13.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: AppColors.navyDark,
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 9, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: _isEditMode
-                                    ? AppColors.primaryDeep
-                                    : AppColors.primaryBlue,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                _isEditMode
-                                    ? '• ✎ MODE EDIT TEKS'
-                                    : _isRecording
-                                        ? '• REC ${_formatTime(_elapsedSeconds)}'
-                                        : '• SELESAI ${_formatTime(_elapsedSeconds)}',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        if (_isEditMode)
-                          TextField(
-                            controller: _transcriptController,
-                            autofocus: true,
-                            maxLines: 6,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                              color: AppColors.textPrimary,
-                              height: 1.5,
-                            ),
-                            decoration: const InputDecoration(
-                              border: InputBorder.none,
-                              isDense: true,
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          )
-                        else
-                          InkWell(
-                            onTap: _toggleInlineEditMode,
-                            borderRadius: BorderRadius.circular(8),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _isRecording
-                                      ? _partialRecordingTranscript
-                                      : _transcriptController.text,
-                                  style: const TextStyle(
-                                    fontSize: 15.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: AppColors.textPrimary,
-                                    height: 1.5,
-                                  ),
-                                ),
-                                if (_isRecording) ...[
-                                  const SizedBox(height: 14),
-                                  const Text(
-                                    '[Sebutkan Tensi, Nadi, RR, SpO2, Suhu...]',
-                                    style: TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.navyDark,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        const SizedBox(height: 18),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'ENTITAS KLINIS TERDETEKSI',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textSecondary,
-                                letterSpacing: 0.4,
-                              ),
-                            ),
-                            Text(
-                              _isRecording
-                                  ? 'Mengekstrak via Gemini AI...'
-                                  : '4 Kriteria',
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.navyDark,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            _entityChip(Icons.monitor_heart_outlined,
-                                'Nyeri Dada Menjalar',
-                                dimmed: false),
-                            _entityChip(Icons.warning_amber_rounded,
-                                'SpO2 89% (Hipoksia)',
-                                dimmed: _isRecording),
-                            _entityChip(Icons.speed_rounded, 'TD 150/95',
-                                dimmed: _isRecording),
-                            _entityChip(
-                                Icons.show_chart_rounded, 'Nadi 118 bpm',
-                                dimmed: _isRecording),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.info_outline_rounded,
-                              size: 16,
-                              color: _isEditMode
-                                  ? AppColors.primaryDeep
-                                  : AppColors.textSecondary,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                _isEditMode
-                                    ? '✓ Teks transkripsi sedang diedit • Klik \'Simpan Teks\' di bawah.'
-                                    : 'Ketuk teks di atas jika ada kata yang ingin diperbaiki.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: _isEditMode
-                                      ? FontWeight.w700
-                                      : FontWeight.normal,
-                                  color: _isEditMode
-                                      ? AppColors.primaryDeep
-                                      : AppColors.textSecondary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+                    child: const Text(
+                      'Rekam suara memakai whisper.cpp lokal, bahasa Indonesia. Periksa hasil transkripsi sebelum ekstraksi. Input manual tetap tersedia.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.navyDark,
+                        height: 1.4,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 14),
+                  if (Platform.isAndroid) ...[
+                    FilledButton.icon(
+                      onPressed: _speechBusy || _extracting ? null : _toggleMicrophone,
+                      icon: Icon(_recording ? Icons.stop : Icons.mic),
+                      label: Text(_speechBusy ? 'Menyiapkan model / memproses suara...' : _recording ? 'Hentikan & Transkripsikan' : 'Rekam Suara'),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  const Text(
+                    'TRANSKRIP WAWANCARA',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textSecondary,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: TextField(
+                      controller: _transcriptController,
+                      maxLines: 12,
+                      minLines: 8,
+                      enabled: !_extracting,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        height: 1.5,
+                        color: AppColors.textPrimary,
+                      ),
+                      decoration: const InputDecoration(
+                        border: InputBorder.none,
+                        isDense: true,
+                        hintText:
+                            'Contoh: Pasien mengeluh nyeri dada sejak 30 menit, sesak napas. TD 150/95, nadi 118, RR 28, SpO2 89%, suhu 36,8 derajat.',
+                        hintStyle: TextStyle(
+                          color: AppColors.textSubtle,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Tanda vital yang disebutkan akan diekstrak oleh AI dan dapat diperiksa kembali di langkah berikutnya.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textSecondary,
+                      height: 1.4,
+                    ),
+                  ),
+                  if (_extracting && _status != null) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _status!,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF3F3),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFF3C4C4)),
+                      ),
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Color(0xFF7A271A),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
-          // Bottom PTT Panel
           Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             decoration: const BoxDecoration(
               color: Colors.white,
               border: Border(top: BorderSide(color: AppColors.borderLight)),
@@ -492,216 +394,73 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen> {
               top: false,
               child: Column(
                 children: [
-                  if (_isEditMode)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: List.generate(
-                        15,
-                        (_) => Container(
-                          width: 4,
-                          height: 10,
-                          margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                          decoration: BoxDecoration(
-                            color: AppColors.border,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primaryDeep,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                    )
-                  else
-                    WaveformVisualizer(
-                      animate: _isRecording,
-                      barCount: 15,
-                      maxHeight: 34,
-                      barWidth: 4,
-                      spacing: 4,
-                    ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _isEditMode
-                        ? '⏸ ${_formatTime(_elapsedSeconds)} • Mikrofon Nonaktif (Rekaman Selesai)'
-                        : '${_formatTime(_elapsedSeconds)} • Sensitivitas Mikrofon Optimal',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.textSecondary,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  GestureDetector(
-                    onLongPressStart: (_) => _startRecording(),
-                    onLongPressEnd: (_) => _stopRecording(),
-                    onTap: _toggleRecording,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      width: _isRecording ? 78 : 72,
-                      height: _isRecording ? 78 : 72,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: _isEditMode
-                            ? Colors.white
-                            : AppColors.primaryDeep,
-                        border: _isEditMode
-                            ? Border.all(
-                                color: AppColors.primaryDeep, width: 2.2)
-                            : null,
-                        boxShadow: _isEditMode
-                            ? null
-                            : [
-                                BoxShadow(
-                                  color: AppColors.primaryBlue.withValues(
-                                    alpha: _isRecording ? 0.45 : 0.22,
-                                  ),
-                                  blurRadius: _isRecording ? 20 : 12,
-                                  spreadRadius: _isRecording ? 4 : 0,
-                                ),
-                              ],
-                      ),
-                      child: Icon(
-                        Icons.mic_none_rounded,
-                        color: _isEditMode
-                            ? AppColors.primaryDeep
-                            : Colors.white,
-                        size: 32,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    _isEditMode
-                        ? 'Mikrofon Nonaktif (Ketuk untuk Rekam Ulang)'
-                        : _isRecording
-                            ? 'Sedang Merekam Suara Perawat...'
-                            : 'Tahan untuk Bicara',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.navyDark,
-                    ),
-                  ),
-                  if (!_isEditMode) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      _isRecording
-                          ? 'Ketuk Mikrofon jika Selesai Bicara'
-                          : 'Lepas untuk menyelesaikan audio',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 5,
-                        child: _isEditMode
-                            ? SizedBox(
-                                height: 48,
-                                child: OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(
-                                    backgroundColor: AppColors.primaryTintSoft,
-                                    side: const BorderSide(
-                                        color: AppColors.primaryBlue,
-                                        width: 1.5),
-                                  ),
-                                  onPressed: _toggleInlineEditMode,
-                                  icon: const Icon(Icons.edit_note_rounded,
-                                      size: 20, color: AppColors.navyDark),
-                                  label: const Text(
-                                    '✓ Simpan Teks',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w800,
-                                      color: AppColors.primaryDeep,
-                                    ),
-                                  ),
-                                ),
-                              )
-                            : TextButton.icon(
-                                onPressed: _toggleInlineEditMode,
-                                icon: const Icon(Icons.edit_note_rounded,
-                                    color: AppColors.navyDark, size: 20),
-                                label: const Text(
-                                  'Edit Teks',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.navyDark,
-                                  ),
-                                ),
-                              ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        flex: 5,
-                        child: SizedBox(
-                          height: 48,
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.primaryDeep,
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            onPressed: _extractToForm,
-                            child: const Row(
+                      onPressed: _extracting || _recording || _speechBusy ? null : _extractWithAi,
+                      child: _extracting
+                          ? const Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Flexible(
-                                  child: Text(
-                                    'Ekstrak ke Form',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
+                                SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
                                   ),
                                 ),
-                                SizedBox(width: 5),
-                                Icon(Icons.arrow_forward_rounded, size: 18),
+                                SizedBox(width: 10),
+                                Text(
+                                  'Mengekstrak...',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : const Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.auto_awesome_rounded, size: 19),
+                                SizedBox(width: 8),
+                                Text(
+                                  'Ekstrak dengan AI',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                SizedBox(width: 8),
+                                Icon(Icons.arrow_forward_rounded, size: 19),
                               ],
                             ),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: OutlinedButton.icon(
+                      onPressed: _extracting || _recording || _speechBusy ? null : _openManualForm,
+                      icon: const Icon(Icons.edit_note_rounded, size: 19),
+                      label: const Text('Isi Form Manual'),
+                    ),
                   ),
                 ],
               ),
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _entityChip(IconData icon, String label, {bool dimmed = false}) {
-    return Opacity(
-      opacity: dimmed ? 0.45 : 1.0,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: AppColors.primaryTint,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: AppColors.primaryDeep),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: AppColors.navyDark,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

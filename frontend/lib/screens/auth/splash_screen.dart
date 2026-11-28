@@ -129,8 +129,8 @@ class _SplashScreenState extends State<SplashScreen>
                         const SizedBox(width: 8),
                         Text(
                           isDark
-                              ? 'AI VOICE TRIAGE ENGINE • IGD'
-                              : '✓ AI IGD SIAP • SATUSEHAT SYNC',
+                              ? 'V.I.T.A. • DOKUMENTASI IGD'
+                              : 'MASUK UNTUK MEMUAT DATA',
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
@@ -171,7 +171,7 @@ class _SplashScreenState extends State<SplashScreen>
                             ],
                           ),
                           child: Image.asset(
-                            'assets/images/logo_vita.png',
+                            'assets/images/logo_vita(1).png',
                             fit: BoxFit.contain,
                           ),
                         ),
@@ -255,8 +255,8 @@ class _SplashScreenState extends State<SplashScreen>
                         const SizedBox(height: 12),
                         Text(
                           isDark
-                              ? 'Menginisialisasi Sensor Suara & AI Triase... 42%'
-                              : 'Modul Suara & Rekam Medis IGD Aktif • 100%',
+                              ? 'Membuka aplikasi...'
+                              : 'Lanjut ke login',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 12,

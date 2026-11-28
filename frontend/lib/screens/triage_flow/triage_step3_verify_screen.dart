@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 import '../../core/constants/app_colors.dart';
 import '../../models/patient_triage.dart';
-import '../../models/triage_enums.dart';
 import '../../providers/triage_provider.dart';
 import '../../widgets/vita_step_app_bar.dart';
 import '../profile/nurse_profile_screen.dart';
@@ -9,12 +10,18 @@ import 'triage_step4_result_screen.dart';
 
 class TriageStep3VerifyScreen extends StatefulWidget {
   final TriageProvider provider;
-  final PatientTriage draftPatient;
+  final PatientTriage patient;
+  final Map<String, dynamic>? extractedData;
+  final String? extractionId;
+  final String transcript;
 
   const TriageStep3VerifyScreen({
     super.key,
     required this.provider,
-    required this.draftPatient,
+    required this.patient,
+    required this.extractedData,
+    required this.extractionId,
+    required this.transcript,
   });
 
   @override
@@ -23,130 +30,357 @@ class TriageStep3VerifyScreen extends StatefulWidget {
 }
 
 class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
-  late String _complaint;
-  late String _avpu;
-  bool _avpuOpen = false;
+  late final TextEditingController _complaintController;
+  late final TextEditingController _historyController;
+  late final TextEditingController _symptomsController;
   late VitalsData _vitals;
-  int? _painScale;
-
-  // Which vital card is currently in inline `- / +` edit mode ('td', 'hr', 'rr', 'spo2', 'temp', 'pain', or null)
-  String? _editingCard;
-
-  static const List<Map<String, String>> _avpuOptions = [
-    {
-      'title': 'Sadar Penuh (Alert / A)',
-      'desc': 'Sadar penuh, bicara normal',
-    },
-    {
-      'title': 'Respon Suara (Voice / V)',
-      'desc': 'Merespons saat dipanggil suara',
-    },
-    {
-      'title': 'Respon Nyeri (Pain / P)',
-      'desc': 'Merespons hanya dengan rangsang nyeri',
-    },
-    {
-      'title': 'Tidak Sadar (Unresponsive / U)',
-      'desc': 'Pingsan / tidak ada respons (Kritis)',
-    },
-  ];
+  late List<dynamic> _medicalHistory;
+  late Map<String, dynamic> _allergies;
+  late List<dynamic> _medications;
+  bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _complaint = widget.draftPatient.chiefComplaint;
-    _avpu = widget.draftPatient.vitals.avpu;
-    _vitals = widget.draftPatient.vitals.copyWith();
-    _painScale = widget.draftPatient.painScaleNrs;
+    final data = widget.extractedData ?? const <String, dynamic>{};
+    _complaintController = TextEditingController(
+      text: (data['chief_complaint'] as String?)?.trim() ?? '',
+    );
+    _historyController = TextEditingController(
+      text: (data['history_of_present_illness'] as String?)?.trim() ?? '',
+    );
+    final symptoms = (data['symptoms'] as List?)
+        ?.whereType<Map>()
+        .map((item) => item['text'])
+        .whereType<String>()
+        .where((text) => text.trim().isNotEmpty)
+        .join(', ');
+    _symptomsController = TextEditingController(text: symptoms ?? '');
+    final vitalMap = Map<String, dynamic>.from(
+      (data['vital_signs'] as Map?) ?? const {},
+    );
+    _vitals = VitalsData(
+      systolicBp: _measured(vitalMap['systolic_bp']),
+      diastolicBp: _measured(vitalMap['diastolic_bp']),
+      heartRate: _measured(vitalMap['heart_rate']),
+      respiratoryRate: _measured(vitalMap['respiratory_rate']),
+      spo2: _measured(vitalMap['spo2']),
+      temperatureC: _measuredDecimal(vitalMap['temperature']),
+      avpu: '',
+    );
+    _medicalHistory = _sanitizeFindings(data['medical_history']);
+    _medications = _sanitizeFindings(data['medications']);
+    final allergies = data['allergies'];
+    _allergies = allergies is Map
+        ? {
+            'status': _allergyStatus(allergies['status']),
+            'items': _sanitizeFindings(allergies['items']),
+          }
+        : {'status': 'unknown', 'items': <dynamic>[]};
   }
 
-  void _editComplaint() {
-    final controller = TextEditingController(text: _complaint);
-    showDialog(
+  @override
+  void dispose() {
+    _complaintController.dispose();
+    _historyController.dispose();
+    _symptomsController.dispose();
+    super.dispose();
+  }
+
+  int _measured(dynamic measurement) {
+    if (measurement is! Map) return 0;
+    if (measurement['availability'] != 'measured') return 0;
+    final value = measurement['value'];
+    return value is num ? value.round() : 0;
+  }
+
+  double _measuredDecimal(dynamic measurement) {
+    if (measurement is! Map) return 0;
+    if (measurement['availability'] != 'measured') return 0;
+    final value = measurement['value'];
+    return value is num ? value.toDouble() : 0;
+  }
+
+  String _allergyStatus(dynamic status) {
+    const allowed = {'unknown', 'present', 'absent', 'uncertain'};
+    return status is String && allowed.contains(status) ? status : 'unknown';
+  }
+
+  List<dynamic> _sanitizeFindings(dynamic raw) {
+    if (raw is! List) return <dynamic>[];
+    final result = <Map<String, dynamic>>[];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final text = item['text'];
+      if (text is! String || text.trim().isEmpty || text.length > 2000) {
+        continue;
+      }
+      const statuses = {'present', 'absent', 'uncertain', 'conflicting'};
+      const sources = {
+        'patient_report',
+        'observation',
+        'history',
+        'unknown',
+      };
+      final status = item['status'];
+      final source = item['source'];
+      result.add({
+        'text': text.trim(),
+        'status': status is String && statuses.contains(status)
+            ? status
+            : 'uncertain',
+        'timing': item['timing'] is String ? item['timing'] : null,
+        'source': source is String && sources.contains(source)
+            ? source
+            : 'unknown',
+      });
+    }
+    return result;
+  }
+
+  Map<String, dynamic> _measurementPayload(num value, String unit) {
+    if (value <= 0) {
+      return {
+        'value': null,
+        'unit': unit,
+        'availability': 'missing',
+        'observed_at': null,
+        'timing': null,
+        'source': 'unknown',
+      };
+    }
+    return {
+      'value': value,
+      'unit': unit,
+      'availability': 'measured',
+      'observed_at': null,
+      'timing': null,
+      'source': 'unknown',
+    };
+  }
+
+  Map<String, dynamic> _buildClinicalData() {
+    final originals = _sanitizeFindings(widget.extractedData?['symptoms']);
+    final symptoms = _symptomsController.text
+        .split(',')
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty)
+        .map(
+          (text) => originals.cast<Map<String, dynamic>>().firstWhere(
+            (finding) => finding['text'] == text,
+            orElse: () => {
+            'text': text,
+            'status': 'present',
+            'timing': null,
+            'source': 'patient_report',
+            },
+          ),
+        )
+        .toList();
+    final allergiesItems = _sanitizeFindings(_allergies['items']);
+    return {
+      'chief_complaint': _complaintController.text.trim(),
+      'history_of_present_illness': _historyController.text.trim().isEmpty
+          ? null
+          : _historyController.text.trim(),
+      'symptoms': symptoms,
+      'medical_history': _medicalHistory,
+      'allergies': {
+        'status': _allergyStatus(_allergies['status']),
+        'items': allergiesItems,
+      },
+      'medications': _medications,
+      'vital_signs': {
+        'systolic_bp': _measurementPayload(_vitals.systolicBp, 'mmHg'),
+        'diastolic_bp': _measurementPayload(_vitals.diastolicBp, 'mmHg'),
+        'heart_rate': _measurementPayload(_vitals.heartRate, 'beats/min'),
+        'respiratory_rate': _measurementPayload(
+          _vitals.respiratoryRate,
+          'breaths/min',
+        ),
+        'temperature': _measurementPayload(_vitals.temperatureC, 'Cel'),
+        'spo2': _measurementPayload(_vitals.spo2, '%'),
+      },
+    };
+  }
+
+  Future<void> _saveAndVerify() async {
+    if (_complaintController.text.trim().isEmpty) {
+      setState(() => _error = 'Keluhan utama wajib diisi.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final data = _buildClinicalData();
+    try {
+      await widget.provider.saveAndVerify(
+        widget.patient.encounterId,
+        data,
+        extractionId: widget.extractionId,
+      );
+      await widget.provider.refresh();
+      if (!mounted) return;
+      final updated =
+          widget.provider.findById(widget.patient.encounterId) ??
+          widget.patient.copyWith(
+            encounterStatus: 'ready_for_triage',
+            assessmentStatus: 'verified',
+            handlingStatus: 'Terverifikasi — siap triase',
+            isCompleted: true,
+            verifiedAt: 'Baru saja',
+            verifiedBy: 'Petugas terverifikasi',
+            chiefComplaint: _complaintController.text.trim(),
+            vitals: _vitals,
+            clinicalData: data,
+            originalTranscript: widget.transcript,
+          );
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => TriageStep4ResultScreen(
+            provider: widget.provider,
+            patient: updated,
+            transcript: widget.transcript,
+            clinicalData: data,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = widget.provider.friendlyError(error));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _editBloodPressure() async {
+    final systolic = TextEditingController(
+      text: _vitals.systolicBp > 0 ? '${_vitals.systolicBp}' : '',
+    );
+    final diastolic = TextEditingController(
+      text: _vitals.diastolicBp > 0 ? '${_vitals.diastolicBp}' : '',
+    );
+    final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Edit Keluhan Utama',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-        content: TextField(
-          controller: controller,
-          maxLines: 3,
-          decoration: const InputDecoration(border: OutlineInputBorder()),
+        title: const Text('Tekanan Darah'),
+        content: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: systolic,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: 'Sistolik',
+                  suffixText: 'mmHg',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: diastolic,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: 'Diastolik',
+                  suffixText: 'mmHg',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
           ElevatedButton(
-            onPressed: () {
-              setState(() => _complaint = controller.text.trim());
-              Navigator.pop(ctx);
-            },
+            onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Simpan'),
           ),
         ],
       ),
     );
+    if (saved == true) {
+      setState(() {
+        _vitals = _vitals.copyWith(
+          systolicBp: int.tryParse(systolic.text) ?? 0,
+          diastolicBp: int.tryParse(diastolic.text) ?? 0,
+        );
+      });
+    }
+    systolic.dispose();
+    diastolic.dispose();
   }
 
-  void _verifyAndCalculateIitt() {
-    final pain = _painScale ?? 8;
-    TriagePriority priority = TriagePriority.green;
-    final triggers = <String>[];
-
-    if (_vitals.spo2 < 90 || _avpu.contains('Unresponsive')) {
-      priority = TriagePriority.red;
-      triggers.add('SpO2 ${_vitals.spo2}% (Oksigen kritis di bawah 90%)');
-      triggers.add(
-          'Nyeri dada berat & sesak napas (Risiko kardiorespirasi tinggi)');
-      triggers.add(
-        'RR ${_vitals.respiratoryRate} x/mnt & Nadi ${_vitals.heartRate} x/mnt di atas ambang takikardia/takipnea',
-      );
-    } else if (_vitals.spo2 < 95 ||
-        _vitals.heartRate > 100 ||
-        _vitals.respiratoryRate > 24 ||
-        pain >= 7) {
-      priority = TriagePriority.yellow;
-      triggers
-          .add('Parameter TTV di luar ambang normal atau nyeri NRS $pain/10');
-    } else {
-      triggers.add('Seluruh tanda vital dalam rentang stabil');
-    }
-
-    final verified = widget.draftPatient.copyWith(
-      chiefComplaint: _complaint,
-      vitals: _vitals.copyWith(avpu: _avpu),
-      painScaleNrs: pain,
-      priority: priority,
-      objectiveTriggers: triggers,
+  Future<void> _editNumber({
+    required String title,
+    required String label,
+    required String suffix,
+    required double current,
+    required bool decimal,
+    required void Function(double value) onSave,
+  }) async {
+    final controller = TextEditingController(
+      text: current > 0
+          ? (decimal
+                ? current.toStringAsFixed(1).replaceAll('.', ',')
+                : current.toStringAsFixed(0))
+          : '',
     );
-
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => TriageStep4ResultScreen(
-          provider: widget.provider,
-          patient: verified,
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.numberWithOptions(decimal: decimal),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(
+              decimal ? RegExp(r'[0-9.,]') : RegExp(r'[0-9]'),
+            ),
+          ],
+          decoration: InputDecoration(
+            labelText: label,
+            suffixText: suffix,
+            border: const OutlineInputBorder(),
+            helperText: 'Kosongkan jika belum diukur.',
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Simpan'),
+          ),
+        ],
       ),
     );
-  }
-
-  String _painDesc(int? score) {
-    if (score == null) return '! Wajib Diisi Manual';
-    if (score >= 9) return '✓ Nyeri Sangat Berat';
-    if (score >= 7) return '✓ Nyeri Berat (VAS)';
-    if (score >= 5) return '✓ Nyeri Sedang (VAS)';
-    if (score >= 3) return '✓ Nyeri Ringan-Sedang';
-    return '✓ Nyeri Ringan (VAS)';
+    if (saved == true) {
+      final normalized = controller.text.replaceAll(',', '.');
+      onSave(double.tryParse(normalized) ?? 0);
+    }
+    controller.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = widget.draftPatient;
-
+    final p = widget.patient;
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: VitaStepAppBar(
-        title: 'Rekam Suara Triase',
+        title: 'Verifikasi Klinis',
         stepText: 'Langkah 3/4',
         progress: 0.75,
         onProfileTap: () {
@@ -166,462 +400,228 @@ class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Patient Strip
                   Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 10),
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
                     decoration: BoxDecoration(
                       color: AppColors.primaryTint,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              const Icon(Icons.badge_outlined,
-                                  size: 18, color: AppColors.primaryDeep),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  'Pasien ${p.queueNumber} • ${p.gender}, ${p.ageYears} th',
-                                  style: const TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.navyDark,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
+                        const Icon(
+                          Icons.badge_outlined,
+                          size: 18,
+                          color: AppColors.primaryDeep,
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.check_circle_outline_rounded,
-                                  size: 15, color: AppColors.navyDark),
-                              SizedBox(width: 4),
-                              Text(
-                                'AI Siap',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.navyDark,
-                                ),
-                              ),
-                            ],
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${p.queueNumber} • ${p.displayName} • ${p.gender}, ${p.ageLabel}',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.navyDark,
+                            ),
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.borderLight),
+                    ),
+                    child: Text(
+                      widget.extractedData == null
+                          ? 'Form diisi manual. Periksa setiap nilai sebelum verifikasi.'
+                          : 'Nilai di bawah berasal dari ekstraksi AI. Periksa dan koreksi sebelum verifikasi.',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textSecondary,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 18),
-                  // Section 1: KELUHAN & KESADARAN
+                  const Text(
+                    '1. KELUHAN & RIWAYAT',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textSecondary,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  _textArea(
+                    controller: _complaintController,
+                    label: 'Keluhan Utama *',
+                    hint: 'Keluhan utama pasien',
+                    maxLines: 3,
+                  ),
+                  const SizedBox(height: 10),
+                  _textArea(
+                    controller: _historyController,
+                    label: 'Riwayat Penyakit Sekarang',
+                    hint: 'Durasi, onset, faktor pencetus (opsional)',
+                    maxLines: 3,
+                  ),
+                  const SizedBox(height: 10),
+                  _textArea(
+                    controller: _symptomsController,
+                    label: 'Gejala (pisahkan dengan koma)',
+                    hint: 'Contoh: nyeri dada, sesak napas, keringat dingin',
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: 18),
+                  const Text(
+                    '2. TANDA VITAL',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textSecondary,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Ketuk kartu untuk mengisi. Kosongkan jika belum diukur.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        '1. KELUHAN & KESADARAN',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textSecondary,
-                          letterSpacing: 0.4,
+                      Expanded(
+                        child: _vitalCard(
+                          label: 'Tekanan Darah',
+                          value: _vitals.bpDisplay,
+                          unit: 'mmHg',
+                          status: _vitals.bpStatus,
+                          onTap: _editBloodPressure,
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryPillBg,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Text(
-                          'Transkrip Suara',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primaryDeep,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _vitalCard(
+                          label: 'Frekuensi Nadi',
+                          value: _vitals.hrDisplay,
+                          unit: 'x/mnt',
+                          status: _vitals.hrStatus,
+                          onTap: () => _editNumber(
+                            title: 'Frekuensi Nadi',
+                            label: 'Nadi',
+                            suffix: 'x/mnt',
+                            current: _vitals.heartRate.toDouble(),
+                            decimal: false,
+                            onSave: (value) => setState(
+                              () => _vitals = _vitals.copyWith(
+                                heartRate: value.round(),
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 10),
-                  // Chief Complaint Card
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AppColors.borderLight),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Keluhan Utama',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: AppColors.textSecondary,
-                                fontWeight: FontWeight.w500,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _vitalCard(
+                          label: 'Pernapasan (RR)',
+                          value: _vitals.rrDisplay,
+                          unit: 'x/mnt',
+                          status: _vitals.rrStatus,
+                          onTap: () => _editNumber(
+                            title: 'Frekuensi Napas',
+                            label: 'RR',
+                            suffix: 'x/mnt',
+                            current: _vitals.respiratoryRate.toDouble(),
+                            decimal: false,
+                            onSave: (value) => setState(
+                              () => _vitals = _vitals.copyWith(
+                                respiratoryRate: value.round(),
                               ),
                             ),
-                            InkWell(
-                              onTap: _editComplaint,
-                              child: const Row(
-                                children: [
-                                  Icon(Icons.edit_outlined,
-                                      size: 14, color: AppColors.primaryBlue),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Edit',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.primaryBlue,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          _complaint,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.navyDark,
-                            height: 1.35,
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _vitalCard(
+                          label: 'Saturasi O2 (SpO2)',
+                          value: _vitals.spo2Display,
+                          unit: '',
+                          status: _vitals.spo2Status,
+                          highlighted: true,
+                          onTap: () => _editNumber(
+                            title: 'Saturasi Oksigen',
+                            label: 'SpO2',
+                            suffix: '%',
+                            current: _vitals.spo2.toDouble(),
+                            decimal: false,
+                            onSave: (value) => setState(
+                              () => _vitals = _vitals.copyWith(
+                                spo2: value.round(),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 10),
-                  // Custom AVPU Dropdown Card (matching Tingkat Kesadaran AVPU _ Interactive.png)
-                  InkWell(
-                    onTap: () => setState(() => _avpuOpen = !_avpuOpen),
-                    borderRadius: BorderRadius.circular(14),
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: _avpuOpen
-                              ? AppColors.primaryBlue
-                              : AppColors.borderLight,
-                          width: _avpuOpen ? 1.6 : 1,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Tingkat Kesadaran (AVPU)',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              Container(
-                                width: 9,
-                                height: 9,
-                                decoration: const BoxDecoration(
-                                  color: AppColors.primaryBlue,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  _avpu,
-                                  style: const TextStyle(
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.navyDark,
-                                  ),
-                                ),
-                              ),
-                              Icon(
-                                _avpuOpen
-                                    ? Icons.keyboard_arrow_up_rounded
-                                    : Icons.keyboard_arrow_down_rounded,
-                                color: AppColors.textSecondary,
-                              ),
-                            ],
-                          ),
-                        ],
+                  _vitalCard(
+                    label: 'Suhu Tubuh',
+                    value: _vitals.tempDisplay,
+                    unit: '',
+                    status: _vitals.tempStatus,
+                    onTap: () => _editNumber(
+                      title: 'Suhu Tubuh',
+                      label: 'Suhu',
+                      suffix: '°C',
+                      current: _vitals.temperatureC,
+                      decimal: true,
+                      onSave: (value) => setState(
+                        () => _vitals = _vitals.copyWith(temperatureC: value),
                       ),
                     ),
                   ),
-                  if (_avpuOpen) ...[
-                    const SizedBox(height: 6),
+                  if (_error != null) ...[
+                    const SizedBox(height: 14),
                     Container(
-                      padding: const EdgeInsets.all(6),
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppColors.primaryBlue),
+                        color: const Color(0xFFFFF3F3),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFF3C4C4)),
                       ),
-                      child: Column(
-                        children: _avpuOptions.map((opt) {
-                          final isSelected = opt['title'] == _avpu;
-                          return InkWell(
-                            onTap: () {
-                              setState(() {
-                                _avpu = opt['title']!;
-                                _avpuOpen = false;
-                              });
-                            },
-                            borderRadius: BorderRadius.circular(10),
-                            child: Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 12, vertical: 10),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? AppColors.primaryTintSoft
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: BoxDecoration(
-                                          color: isSelected
-                                              ? AppColors.primaryDeep
-                                              : AppColors.navyDark,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        opt['title']!,
-                                        style: TextStyle(
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: isSelected
-                                              ? AppColors.primaryDeep
-                                              : AppColors.navyDark,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  Padding(
-                                    padding:
-                                        const EdgeInsets.only(left: 16, top: 2),
-                                    child: Text(
-                                      opt['desc']!,
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        color: AppColors.textSecondary,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        }).toList(),
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Color(0xFF7A271A),
+                        ),
                       ),
                     ),
                   ],
-                  const SizedBox(height: 18),
-                  // Section 2: TANDA VITAL (6 Parameter Klinis with Inline - / + Stepper)
-                  const Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        '2. TANDA VITAL',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textSecondary,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                      Text(
-                        '6 Parameter Klinis',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  // Row 1: TD & Nadi
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _interactiveVitalCard(
-                          cardKey: 'td',
-                          label: 'Tekanan Darah',
-                          value: _vitals.bpValue,
-                          unit: 'mmHg',
-                          status: _vitals.bpStatus,
-                          onDecrement: () => setState(() => _vitals = _vitals
-                              .copyWith(
-                                  systolicBp:
-                                      (_vitals.systolicBp - 5).clamp(60, 240),
-                                  diastolicBp:
-                                      (_vitals.diastolicBp - 5).clamp(40, 140))),
-                          onIncrement: () => setState(() => _vitals = _vitals
-                              .copyWith(
-                                  systolicBp:
-                                      (_vitals.systolicBp + 5).clamp(60, 240),
-                                  diastolicBp:
-                                      (_vitals.diastolicBp + 5).clamp(40, 140))),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _interactiveVitalCard(
-                          cardKey: 'hr',
-                          label: 'Frekuensi Nadi',
-                          value: '${_vitals.heartRate}',
-                          unit: 'x/mnt',
-                          status: _vitals.hrStatus,
-                          statusBlue: true,
-                          onDecrement: () => setState(() => _vitals = _vitals
-                              .copyWith(
-                                  heartRate:
-                                      (_vitals.heartRate - 2).clamp(30, 220))),
-                          onIncrement: () => setState(() => _vitals = _vitals
-                              .copyWith(
-                                  heartRate:
-                                      (_vitals.heartRate + 2).clamp(30, 220))),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  // Row 2: RR & SpO2
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _interactiveVitalCard(
-                          cardKey: 'rr',
-                          label: 'Pernapasan (RR)',
-                          value: '${_vitals.respiratoryRate}',
-                          unit: 'x/mnt',
-                          status: _vitals.rrStatus,
-                          statusBlue: true,
-                          onDecrement: () => setState(() => _vitals = _vitals
-                              .copyWith(
-                                  respiratoryRate:
-                                      (_vitals.respiratoryRate - 1)
-                                          .clamp(8, 60))),
-                          onIncrement: () => setState(() => _vitals = _vitals
-                              .copyWith(
-                                  respiratoryRate:
-                                      (_vitals.respiratoryRate + 1)
-                                          .clamp(8, 60))),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _interactiveVitalCard(
-                          cardKey: 'spo2',
-                          label: 'Saturasi O2 (SpO2)',
-                          value: '${_vitals.spo2}%',
-                          unit: '',
-                          status: _vitals.spo2Status,
-                          highlightedBg: true,
-                          valueBlue: true,
-                          statusBlue: true,
-                          onDecrement: () => setState(() => _vitals = _vitals
-                              .copyWith(
-                                  spo2: (_vitals.spo2 - 1).clamp(70, 100))),
-                          onIncrement: () => setState(() => _vitals = _vitals
-                              .copyWith(
-                                  spo2: (_vitals.spo2 + 1).clamp(70, 100))),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  // Row 3: Suhu Tubuh & Skala Nyeri (0-10) *
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _interactiveVitalCard(
-                          cardKey: 'temp',
-                          label: 'Suhu Tubuh',
-                          value: _vitals.tempComma,
-                          unit: '°C',
-                          status: _vitals.tempStatus,
-                          onDecrement: () => setState(() => _vitals = _vitals
-                              .copyWith(
-                                  temperatureC: ((_vitals.temperatureC - 0.1)
-                                      .clamp(34.0, 42.0)))),
-                          onIncrement: () => setState(() => _vitals = _vitals
-                              .copyWith(
-                                  temperatureC: ((_vitals.temperatureC + 0.1)
-                                      .clamp(34.0, 42.0)))),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _interactiveVitalCard(
-                          cardKey: 'pain',
-                          label: 'Skala Nyeri (0-10) *',
-                          value: _painScale == null
-                              ? 'Sentuh Isi Skala'
-                              : '$_painScale / 10',
-                          unit: '',
-                          status: _painDesc(_painScale),
-                          highlightedBg: true,
-                          valueBlue: true,
-                          statusBlue: true,
-                          compactValue: _painScale == null,
-                          onStartEdit: () {
-                            setState(() {
-                              _painScale ??= 8;
-                              _editingCard = 'pain';
-                            });
-                          },
-                          onDecrement: () => setState(() => _painScale =
-                              ((_painScale ?? 8) - 2).clamp(0, 10)),
-                          onIncrement: () => setState(() => _painScale =
-                              ((_painScale ?? 8) + 2).clamp(0, 10)),
-                        ),
-                      ),
-                    ],
-                  ),
                 ],
               ),
             ),
           ),
-          // Sticky Bottom Button
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             decoration: const BoxDecoration(
@@ -640,24 +640,49 @@ class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
                         backgroundColor: AppColors.primaryDeep,
                         foregroundColor: Colors.white,
                       ),
-                      onPressed: _verifyAndCalculateIitt,
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            'Verifikasi & Hitung IITT',
-                            style: TextStyle(
-                                fontSize: 15.5, fontWeight: FontWeight.w700),
-                          ),
-                          SizedBox(width: 8),
-                          Icon(Icons.arrow_forward_rounded, size: 20),
-                        ],
-                      ),
+                      onPressed: _saving ? null : _saveAndVerify,
+                      child: _saving
+                          ? const Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                SizedBox(width: 10),
+                                Text(
+                                  'Menyimpan & verifikasi...',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : const Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.verified_rounded, size: 19),
+                                SizedBox(width: 8),
+                                Text(
+                                  'Simpan & Verifikasi',
+                                  style: TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
                     ),
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'Data tersimpan otomatis ke rekam medis IGD lokal (Sinkron)',
+                    'Assessment disimpan ke server. Klasifikasi IITT tidak dihitung otomatis.',
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 11.5,
                       color: AppColors.textSecondary,
@@ -672,159 +697,110 @@ class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
     );
   }
 
-  Widget _interactiveVitalCard({
-    required String cardKey,
+  Widget _textArea({
+    required TextEditingController controller,
+    required String label,
+    required String hint,
+    required int maxLines,
+  }) {
+    return TextField(
+      controller: controller,
+      maxLines: maxLines,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+      ),
+    );
+  }
+
+  Widget _vitalCard({
     required String label,
     required String value,
     required String unit,
     required String status,
-    required VoidCallback onDecrement,
-    required VoidCallback onIncrement,
-    VoidCallback? onStartEdit,
-    bool highlightedBg = false,
-    bool valueBlue = false,
-    bool statusBlue = false,
-    bool compactValue = false,
+    required VoidCallback onTap,
+    bool highlighted = false,
   }) {
-    final isEditing = _editingCard == cardKey;
-
     return InkWell(
-      onTap: isEditing
-          ? null
-          : (onStartEdit ?? () => setState(() => _editingCard = cardKey)),
+      onTap: onTap,
       borderRadius: BorderRadius.circular(14),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
+      child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: (highlightedBg || isEditing)
-              ? AppColors.primaryTintSoft
-              : Colors.white,
+          color: highlighted ? AppColors.primaryTintSoft : Colors.white,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: (highlightedBg || isEditing)
-                ? AppColors.primaryBlue
-                : AppColors.borderLight,
-            width: isEditing ? 1.8 : 1.1,
+            color: highlighted ? AppColors.primaryBlue : AppColors.borderLight,
+            width: highlighted ? 1.3 : 1.1,
           ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Flexible(
+                Expanded(
                   child: Text(
                     label,
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
-                      color: (highlightedBg || isEditing)
+                      color: highlighted
                           ? AppColors.primaryDeep
                           : AppColors.textSecondary,
                     ),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                InkWell(
-                  onTap: () {
-                    if (isEditing) {
-                      setState(() => _editingCard = null);
-                    } else if (onStartEdit != null) {
-                      onStartEdit();
-                    } else {
-                      setState(() => _editingCard = cardKey);
-                    }
-                  },
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    width: 24,
-                    height: 24,
-                    decoration: BoxDecoration(
-                      color: isEditing ? AppColors.primaryBlue : Colors.white,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: isEditing
-                            ? AppColors.primaryBlue
-                            : AppColors.primaryBorder,
-                      ),
-                    ),
-                    child: Icon(
-                      isEditing ? Icons.check_rounded : Icons.edit_outlined,
-                      size: 14,
-                      color: isEditing ? Colors.white : AppColors.primaryBlue,
-                    ),
-                  ),
+                const Icon(
+                  Icons.edit_outlined,
+                  size: 15,
+                  color: AppColors.primaryBlue,
                 ),
               ],
             ),
             const SizedBox(height: 8),
-            if (isEditing)
-              Row(
-                children: [
-                  _stepperBtn('−', onDecrement),
-                  Expanded(
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 4),
-                      padding: const EdgeInsets.symmetric(vertical: 5),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        value,
-                        style: const TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w900,
-                          color: AppColors.navyDark,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Flexible(
+                  child: Text(
+                    value,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      color: highlighted
+                          ? AppColors.primaryDeep
+                          : AppColors.navyDark,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (unit.isNotEmpty) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    unit,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppColors.textSecondary,
                     ),
                   ),
-                  _stepperBtn('+', onIncrement),
                 ],
-              )
-            else
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Flexible(
-                    child: Text(
-                      value,
-                      style: TextStyle(
-                        fontSize: compactValue ? 15 : 20,
-                        fontWeight: FontWeight.w900,
-                        color: valueBlue
-                            ? AppColors.primaryDeep
-                            : AppColors.navyDark,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (unit.isNotEmpty) ...[
-                    const SizedBox(width: 4),
-                    Text(
-                      unit,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.textSecondary,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+              ],
+            ),
             const SizedBox(height: 6),
             Text(
               status,
               style: TextStyle(
                 fontSize: 11.5,
-                fontWeight: statusBlue ? FontWeight.w700 : FontWeight.w500,
-                color: statusBlue
+                fontWeight: FontWeight.w600,
+                color: highlighted
                     ? AppColors.primaryBlue
                     : AppColors.textSecondary,
               ),
@@ -832,31 +808,6 @@ class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
               overflow: TextOverflow.ellipsis,
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _stepperBtn(String symbol, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        width: 28,
-        height: 30,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: AppColors.primaryBlue, width: 1.2),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          symbol,
-          style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w900,
-            color: AppColors.primaryDeep,
-          ),
         ),
       ),
     );

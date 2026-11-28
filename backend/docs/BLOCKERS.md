@@ -1,5 +1,14 @@
 # Blockers
 
+Android STT build blocker resolved: reinstall of NDK 29.0.13113456 cleared
+CXX1101 and debug APK built. Physical device acceptance still pending.
+
+Android whisper_ggml build requires NDK 29.0.13113456. License not accepted;
+owner must review/accept Android SDK licenses and install component.
+
+2026-11-28: APK build available; full clinical workflow/device test still not executed.
+Existing PostgreSQL and clinical approval gates remain unmet.
+
 Biometric physical sensor test and iOS toolchain/signing unavailable in agent checks.
 
 SSH workflow requires GitHub development secrets/variables, server Docker permissions

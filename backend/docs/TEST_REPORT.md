@@ -1,5 +1,24 @@
 # Actual test evidence
 
+Pinned app NDK to 29.0.13113456 to match whisper_ggml. Debug APK rebuild with
+API_BASE_URL=https://vita.senindrai.my.id passed (16.6s). Gradle/Kotlin future-support
+warnings remain. Device acceptance still pending.
+
+Android STT retry: reinstalled NDK 29.0.13113456 with sdkmanager. Flutter analyze
+clean and 3 tests passed after assessment revision guard. Debug APK built in
+176.6s with native STT dependency. Physical recording and offline inference untested.
+
+Android STT increment: flutter analyze no issues; existing 3 tests pass (not STT
+device coverage). APK build FAILED: LicenceNotAcceptedException for
+ndk;29.0.13113456, 52.3s. No new recording APK or device test completed.
+
+2026-11-28 live-screen checks: go build ./..., go vet ./..., go test ./... passed.
+Flutter analyze: no issues. Flutter test: 3 passed; UI smoke covers login fallback,
+empty worklist/profile/history/intake entry, not complete clinical workflow.
+Debug APK build with API_BASE_URL=https://vita.senindrai.my.id passed (39.2s).
+Gradle/AGP/Kotlin future-support warnings remain. DB integration, SQLC regeneration
+and device/live API E2E not run for this increment.
+
 Biometric increment: final flutter test 3 passed; flutter analyze no issues (4.7s);
 Android debug APK built (43s). Tests cover fallback, not actual sensor verification.
 

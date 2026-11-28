@@ -31,6 +31,8 @@ class QueueDashboardScreen extends StatelessWidget {
                 SliverToBoxAdapter(child: _buildMonitorTvBanner(context)),
                 SliverToBoxAdapter(child: _buildSectionTitle()),
                 SliverToBoxAdapter(child: _buildFilterChips()),
+                if (provider.loadError != null)
+                  SliverToBoxAdapter(child: _buildErrorBanner(context)),
                 if (patients.isEmpty)
                   SliverFillRemaining(
                     hasScrollBody: false,
@@ -77,7 +79,7 @@ class QueueDashboardScreen extends StatelessWidget {
       child: Row(
         children: [
           Image.asset(
-            'assets/images/logo_vita.png',
+            'assets/images/logo_vita(1).png',
             width: 42,
             height: 42,
             fit: BoxFit.contain,
@@ -109,23 +111,19 @@ class QueueDashboardScreen extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: provider.connectionMode.label,
-            onPressed: () {
-              provider.toggleConnectionMode();
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Mode diubah ke: ${provider.connectionMode.label}'),
-                  duration: const Duration(seconds: 2),
-                ),
-              );
-            },
-            icon: Icon(
-              provider.isOnline
-                  ? Icons.notifications_none_rounded
-                  : Icons.cloud_off_rounded,
-              color: AppColors.navyDark,
-              size: 24,
-            ),
+            tooltip: 'Muat ulang dari server',
+            onPressed: provider.loading ? null : provider.refresh,
+            icon: provider.loading
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(
+                    Icons.refresh_rounded,
+                    color: AppColors.navyDark,
+                    size: 24,
+                  ),
           ),
           const SizedBox(width: 4),
           InkWell(
@@ -138,12 +136,17 @@ class QueueDashboardScreen extends StatelessWidget {
               );
             },
             borderRadius: BorderRadius.circular(20),
-            child: ClipOval(
-              child: Image.asset(
-                'assets/images/profil.png',
-                width: 38,
-                height: 38,
-                fit: BoxFit.cover,
+            child: CircleAvatar(
+              radius: 19,
+              backgroundColor: AppColors.primaryTint,
+              child: Text(
+                provider.nurseName.trim().isEmpty
+                    ? 'N'
+                    : provider.nurseName.trim()[0].toUpperCase(),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.primaryDeep,
+                ),
               ),
             ),
           ),
@@ -168,7 +171,7 @@ class QueueDashboardScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Monitor TV Ruang Tunggu IGD • Aktif',
+                  'Papan Antrean Ruang Tunggu',
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w800,
@@ -177,7 +180,7 @@ class QueueDashboardScreen extends StatelessWidget {
                 ),
                 SizedBox(height: 3),
                 Text(
-                  'Transparansi ruang tunggu pasien (Privasi aman)',
+                  'Pratinjau lokal dari data server — tanpa sinkronisasi TV',
                   style: TextStyle(
                     fontSize: 11.5,
                     color: AppColors.textSecondary,
@@ -260,9 +263,8 @@ class QueueDashboardScreen extends StatelessWidget {
   Widget _buildFilterChips() {
     final filters = [
       {'name': 'Semua', 'count': provider.totalActiveCount, 'hasDot': false},
-      {'name': 'Merah', 'count': provider.redCount, 'hasDot': true},
-      {'name': 'Kuning', 'count': provider.yellowCount, 'hasDot': true},
-      {'name': 'Hijau', 'count': provider.greenCount, 'hasDot': true},
+      {'name': 'Draft', 'count': provider.draftCount, 'hasDot': false},
+      {'name': 'Berjalan', 'count': provider.inProgressCount, 'hasDot': false},
     ];
 
     return SingleChildScrollView(
@@ -318,21 +320,65 @@ class QueueDashboardScreen extends StatelessWidget {
     );
   }
 
+  Widget _buildErrorBanner(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF3F3),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFF3C4C4)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.error_outline, color: Color(0xFFB42318), size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              provider.loadError!,
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF7A271A)),
+            ),
+          ),
+          TextButton(
+            onPressed: provider.loading ? null : provider.refresh,
+            child: const Text('Coba lagi'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildEmptyState() {
-    return const Center(
+    if (provider.loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.inbox_outlined, size: 48, color: AppColors.textSubtle),
-          SizedBox(height: 10),
+          const Icon(
+            Icons.inbox_outlined,
+            size: 48,
+            color: AppColors.textSubtle,
+          ),
+          const SizedBox(height: 10),
           Text(
-            'Tidak ada pasien pada filter ini',
-            style: TextStyle(
+            provider.loadError == null
+                ? 'Belum ada pasien di antrean'
+                : 'Data antrean belum tersedia',
+            style: const TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w600,
               color: AppColors.textSecondary,
             ),
           ),
+          if (provider.loadError == null) ...[
+            const SizedBox(height: 4),
+            const Text(
+              'Pasien muncul setelah didaftarkan dari alur triase.',
+              style: TextStyle(fontSize: 12, color: AppColors.textSubtle),
+            ),
+          ],
         ],
       ),
     );

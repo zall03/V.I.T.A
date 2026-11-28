@@ -40,7 +40,18 @@ class VitaApi {
     String path, {
     Map<String, dynamic>? body,
     bool authenticated = true,
+    bool retry = true,
   }) async {
+    if (authenticated && _accessToken == null && _refreshToken != null && retry) {
+      await refresh();
+      return _send(
+        method,
+        path,
+        body: body,
+        authenticated: authenticated,
+        retry: false,
+      );
+    }
     final request = http.Request(method, Uri.parse('$baseUrl/api/v1$path'));
     request.headers['Content-Type'] = 'application/json';
     if (authenticated) {
@@ -61,6 +72,19 @@ class VitaApi {
       throw ApiFailure(response.statusCode, 'invalid_server_response');
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 401 &&
+          authenticated &&
+          retry &&
+          method == 'GET') {
+        await refresh();
+        return _send(
+          method,
+          path,
+          body: body,
+          authenticated: authenticated,
+          retry: false,
+        );
+      }
       final error = decoded['error'];
       throw ApiFailure(
         response.statusCode,
@@ -144,14 +168,26 @@ class VitaApi {
       Map<String, dynamic>.from(await _send('GET', '/auth/me') as Map);
   Future<Map<String, dynamic>> facility() async =>
       Map<String, dynamic>.from(await _send('GET', '/facilities/me') as Map);
-  Future<dynamic> patients({int offset = 0}) =>
-      _send('GET', '/patients?limit=20&offset=$offset');
+  Future<dynamic> patients({int offset = 0, int limit = 20}) =>
+      _send('GET', '/patients?limit=$limit&offset=$offset');
+  Future<Map<String, dynamic>> patient(String id) async =>
+      Map<String, dynamic>.from(await _send('GET', '/patients/$id') as Map);
   Future<dynamic> createPatient(Map<String, dynamic> demographics) =>
       _send('POST', '/patients', body: demographics);
+  Future<List<dynamic>> encounters({int offset = 0, int limit = 100}) async =>
+      await _send('GET', '/encounters?limit=$limit&offset=$offset') as List;
+  Future<Map<String, dynamic>> encounter(String id) async =>
+      Map<String, dynamic>.from(await _send('GET', '/encounters/$id') as Map);
   Future<dynamic> createEncounter(String patientId) =>
       _send('POST', '/encounters', body: {'patient_id': patientId});
   Future<dynamic> startEncounter(String id, int version) =>
       _send('POST', '/encounters/$id/start', body: {'version': version});
+  Future<dynamic> cancelEncounter(String id, int version, String reason) =>
+      _send(
+        'POST',
+        '/encounters/$id/cancel',
+        body: {'version': version, 'reason': reason},
+      );
   Future<dynamic> submitTranscript(
     String id,
     String reference,
@@ -189,10 +225,15 @@ class VitaApi {
     int version,
     Map<String, dynamic> data, {
     bool initial = false,
+    String? sourceExtractionId,
   }) => _send(
     initial ? 'POST' : 'PATCH',
     '/encounters/$id/${initial ? 'assessments' : 'assessment'}',
-    body: {'version': version, 'data': data},
+    body: {
+      'version': version,
+      'data': data,
+      'source_extraction_id': ?sourceExtractionId,
+    },
   );
   Future<dynamic> verify(String id, String assessmentId, int version) => _send(
     'POST',

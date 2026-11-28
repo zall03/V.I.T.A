@@ -1,5 +1,20 @@
 # Implementation log
 
+Pinned Android app NDK to match whisper_ggml; rebuilt debug APK successfully.
+
+Repaired NDK installation via sdkmanager; built recording APK. Assessment verify
+now checks that the current revision is the exact revision saved by this request.
+
+Android recording: added record/path_provider/whisper_ggml dependencies, microphone
+permission, explicit model download consent and record/stop/transcribe button.
+No cloud or OS STT substitution. Native build blocked at NDK license check.
+
+2026-11-28: Continued live-screen refactor. Removed splash readiness/sync claims,
+disabled legacy SATUSEHAT screen, fixed assessment save to read encounter version,
+persisted manual transcripts, preserved unchanged symptom status/source, removed
+invented observation timestamp, and fixed registration button overflow.
+Updated UI smoke test to check empty worklist instead of seeded demo patients.
+
 Biometric increment: native local_auth, secure refresh storage, explicit opt-in,
 refresh persistence, end-shift credential deletion and safe password fallback.
 Fixed cross-drive Kotlin compilation; APK built. Device acceptance remains pending.

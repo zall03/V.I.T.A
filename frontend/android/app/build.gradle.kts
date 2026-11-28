@@ -7,7 +7,7 @@ plugins {
 android {
     namespace = "com.example.vita_mobile"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    ndkVersion = "29.0.13113456" // Required by whisper_ggml.
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

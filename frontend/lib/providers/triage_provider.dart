@@ -1,27 +1,26 @@
 import 'package:flutter/material.dart';
 
-import '../models/patient_triage.dart';
-import '../models/triage_enums.dart';
 import '../core/api/vita_api.dart';
+import '../core/utils/uuid.dart';
+import '../models/patient_triage.dart';
 
 class TriageProvider extends ChangeNotifier {
-  final api = VitaApi(
-    baseUrl: const String.fromEnvironment(
-      'API_BASE_URL',
-      defaultValue: 'http://localhost:8080',
-    ),
-  );
+  TriageProvider({VitaApi? api})
+    : api =
+          api ??
+          VitaApi(
+            baseUrl: const String.fromEnvironment(
+              'API_BASE_URL',
+              defaultValue: 'http://localhost:8080',
+            ),
+          );
+
+  final VitaApi api;
   Map<String, dynamic>? identity;
-  Future<void> login(String id, String password) async {
-    final result = await api.login(id, password);
-    if (result['role'] != 'nurse') {
-      await api.logout();
-      throw const ApiFailure(403, 'nurse_required');
-    }
-    identity = result;
-    _nurseId = result['id'] as String;
-    notifyListeners();
-  }
+  Map<String, dynamic>? facility;
+  bool loading = false;
+  String? loadError;
+  DateTime? lastSynced;
 
   static const List<String> shiftOptions = [
     'IGD — Shift Pagi (07:00 - 14:00)',
@@ -29,53 +28,127 @@ class TriageProvider extends ChangeNotifier {
     'IGD — Shift Malam (21:00 - 07:00)',
   ];
 
-  static const List<String> zoneOptions = [
-    'Zona Resusitasi & Triase Utama (Bed 01-04)',
-    'Zona Observasi & Resusitasi (Bed 01-06)',
-    'Zona Tindakan Akut & Pediatrik (Bed 05-08)',
-  ];
-
-  static const List<String> micOptions = [
-    '0812-3456-7890 • Peredam Bising AI: Optimal',
-    '0812-3456-7890 • Peredam Bising AI: Maksimal',
-  ];
-
   String _selectedShift = shiftOptions.first;
-  String _nurseId = 'NRS-2048';
-  final String _nurseName = 'Ns. S. Rahayu';
-  final String _nurseFullName = 'Ns. Siti Rahayu, S.Kep';
-  final String _nurseRole = 'Perawat Triase Ahli • IGD RSUD';
-  String _assignedZone = zoneOptions.first;
-  String _phoneAndMic = micOptions.first;
+  String _nurseId = '';
+  String _assignedZone = 'IGD';
+  String _phoneAndMic = '';
   bool _profileUpdated = false;
-
-  ConnectionMode _connectionMode = ConnectionMode.online;
   String _selectedFilter = 'Semua';
-  String _historyFilter = 'Selesai';
-  int _nextQueueCounter = 43;
+  String _historyFilter = 'Semua';
 
   final List<PatientTriage> _patients = [];
 
-  TriageProvider() {
-    _seedDummyPatients();
+  String get selectedShift => _selectedShift;
+  String get nurseId =>
+      _nurseId.isNotEmpty ? _nurseId : (identity?['id'] as String? ?? '');
+  String get nurseName => identity?['name'] as String? ?? 'Perawat';
+  String get nurseFullName => identity?['name'] as String? ?? 'Perawat';
+  String get nurseRole {
+    final role = identity?['role'] as String?;
+    return role == 'nurse' ? 'Perawat Triase' : (role ?? 'Perawat');
   }
 
-  String get selectedShift => _selectedShift;
-  String get nurseId => _nurseId;
-  String get nurseName => identity?['name'] as String? ?? _nurseName;
-  String get nurseFullName => identity?['name'] as String? ?? _nurseFullName;
-  String get nurseRole => identity?['role'] as String? ?? _nurseRole;
+  String get nurseEmail => identity?['email'] as String? ?? '';
+  String get facilityName => facility?['name'] as String? ?? 'Fasilitas IGD';
   String get assignedZone => _assignedZone;
   String get phoneAndMic => _phoneAndMic;
   bool get profileUpdated => _profileUpdated;
-
-  ConnectionMode get connectionMode => _connectionMode;
-  bool get isOnline => _connectionMode == ConnectionMode.online;
   String get selectedFilter => _selectedFilter;
   String get historyFilter => _historyFilter;
 
-  String get nextQueueNumber =>
-      '#${_nextQueueCounter.toString().padLeft(3, '0')}';
+  Future<void> login(String id, String password) async {
+    final result = await api.login(id, password);
+    if (result['role'] != 'nurse') {
+      await api.logout();
+      throw const ApiFailure(403, 'nurse_required');
+    }
+    await adoptIdentity(result);
+  }
+
+  Future<void> adoptIdentity(Map<String, dynamic> result) async {
+    identity = result;
+    _nurseId = result['id'] as String? ?? '';
+    await _loadFacility();
+    await loadWorklist();
+    notifyListeners();
+  }
+
+  Future<void> _loadFacility() async {
+    try {
+      facility = await api.facility();
+    } catch (_) {
+      facility = null;
+    }
+  }
+
+  Future<void> loadWorklist() async {
+    if (identity == null || loading) return;
+    loading = true;
+    loadError = null;
+    notifyListeners();
+    final items = <PatientTriage>[];
+    var failures = 0;
+    try {
+      final encounters = await api.encounters(limit: 50);
+      for (final raw in encounters) {
+        try {
+          final encounter = Map<String, dynamic>.from(raw as Map);
+          final patient = await api.patient(encounter['patient_id'] as String);
+          Map<String, dynamic>? assessment;
+          try {
+            assessment = Map<String, dynamic>.from(
+              await api.assessment(encounter['id'] as String) as Map,
+            );
+          } on ApiFailure catch (error) {
+            if (error.status != 404) rethrow;
+          }
+          items.add(
+            PatientTriage.fromBackend(
+              patient: patient,
+              encounter: encounter,
+              assessment: assessment,
+            ),
+          );
+        } catch (_) {
+          failures++;
+        }
+      }
+      _patients
+        ..clear()
+        ..addAll(items);
+      lastSynced = DateTime.now();
+      if (failures > 0 && items.isEmpty) {
+        loadError = 'Sebagian data tidak dapat dimuat. Coba muat ulang.';
+      }
+    } catch (error) {
+      loadError = friendlyError(error);
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> refresh() => loadWorklist();
+
+  String friendlyError(Object error) {
+    if (error is ApiFailure) {
+      switch (error.status) {
+        case 401:
+          return 'Sesi berakhir. Silakan login ulang.';
+        case 403:
+          return 'Akun tidak memiliki akses perawat.';
+        case 404:
+          return 'Data tidak ditemukan di server.';
+        case 409:
+          return 'Data berubah di server. Muat ulang lalu coba lagi.';
+        case 422:
+          return 'Data tidak valid. Periksa kembali isian.';
+        default:
+          return 'Permintaan gagal (${error.status}: ${error.code}).';
+      }
+    }
+    return 'Koneksi ke server gagal. Periksa jaringan lalu coba lagi.';
+  }
 
   void setShift(String shift) {
     _selectedShift = shift;
@@ -97,13 +170,6 @@ class TriageProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void toggleConnectionMode() {
-    _connectionMode = _connectionMode == ConnectionMode.online
-        ? ConnectionMode.offline
-        : ConnectionMode.online;
-    notifyListeners();
-  }
-
   void setFilter(String filter) {
     _selectedFilter = filter;
     notifyListeners();
@@ -115,40 +181,28 @@ class TriageProvider extends ChangeNotifier {
   }
 
   List<PatientTriage> get activePatients =>
-      _patients.where((p) => !p.isCompleted && !p.isOfflineArchive).toList();
+      _patients.where((p) => p.isActive).toList();
 
   List<PatientTriage> get historyPatients =>
-      _patients.where((p) => p.isCompleted).toList();
+      _patients.where((p) => p.isVerified).toList();
 
   int get totalActiveCount => activePatients.length;
-  int get redCount =>
-      activePatients.where((p) => p.priority == TriagePriority.red).length;
-  int get yellowCount =>
-      activePatients.where((p) => p.priority == TriagePriority.yellow).length;
-  int get greenCount =>
-      activePatients.where((p) => p.priority == TriagePriority.green).length;
+  int get draftCount =>
+      activePatients.where((p) => p.encounterStatus == 'draft').length;
+  int get inProgressCount =>
+      activePatients.where((p) => p.encounterStatus == 'in_progress').length;
 
   int get historyTotalCount => historyPatients.length;
-  int get historyRedCount =>
-      historyPatients.where((p) => p.priority == TriagePriority.red).length;
-  int get historyYellowCount =>
-      historyPatients.where((p) => p.priority == TriagePriority.yellow).length;
-  int get historyGreenCount =>
-      historyPatients.where((p) => p.priority == TriagePriority.green).length;
 
   List<PatientTriage> get filteredPatients {
     switch (_selectedFilter) {
-      case 'Merah':
+      case 'Draft':
         return activePatients
-            .where((p) => p.priority == TriagePriority.red)
+            .where((p) => p.encounterStatus == 'draft')
             .toList();
-      case 'Kuning':
+      case 'Berjalan':
         return activePatients
-            .where((p) => p.priority == TriagePriority.yellow)
-            .toList();
-      case 'Hijau':
-        return activePatients
-            .where((p) => p.priority == TriagePriority.green)
+            .where((p) => p.encounterStatus == 'in_progress')
             .toList();
       default:
         return activePatients;
@@ -157,274 +211,152 @@ class TriageProvider extends ChangeNotifier {
 
   List<PatientTriage> get filteredHistoryPatients {
     switch (_historyFilter) {
-      case 'Merah':
-        return historyPatients
-            .where((p) => p.priority == TriagePriority.red)
-            .toList();
-      case 'Kuning':
-        return historyPatients
-            .where((p) => p.priority == TriagePriority.yellow)
-            .toList();
-      case 'Hijau':
-        return historyPatients
-            .where((p) => p.priority == TriagePriority.green)
-            .toList();
+      case 'Terverifikasi':
+        return historyPatients.where((p) => p.isVerified).toList();
       default:
         return historyPatients;
     }
   }
 
   PatientTriage? findById(String id) {
-    for (final p in _patients) {
-      if (p.id == id) return p;
+    for (final patient in _patients) {
+      if (patient.id == id) return patient;
     }
     return null;
   }
 
-  void addPatient(PatientTriage patient) {
-    _patients.insert(0, patient);
-    _nextQueueCounter++;
-    notifyListeners();
+  Future<PatientTriage> startTriage({
+    required String? fullName,
+    required String sex,
+  }) async {
+    final name = fullName?.trim();
+    final patient = await api.createPatient({
+      'identity_status': 'temporary',
+      'full_name': name == null || name.isEmpty ? null : name,
+      'birth_date': null,
+      'sex': sex,
+    });
+    final created = await api.createEncounter(patient['id'] as String);
+    final started = await api.startEncounter(
+      created['id'] as String,
+      created['version'] as int,
+    );
+    return PatientTriage.fromBackend(
+      patient: Map<String, dynamic>.from(patient as Map),
+      encounter: Map<String, dynamic>.from(started as Map),
+    );
   }
 
-  void updatePatient(PatientTriage updated) {
-    final idx = _patients.indexWhere((p) => p.id == updated.id);
-    if (idx != -1) {
-      _patients[idx] = updated;
-      notifyListeners();
+  Future<Map<String, dynamic>> extractTranscript(
+    String encounterId,
+    String transcript, {
+    String source = 'manual_text',
+    void Function(String status)? onStatus,
+  }) async {
+    final saved = await api.submitTranscript(
+      encounterId,
+      newUuid(),
+      transcript,
+      source: source,
+    );
+    final transcriptionId = saved['id'] as String;
+    final job = await api.extract(encounterId, newUuid(), transcriptionId);
+    final extractionId = job['id'] as String;
+    onStatus?.call('Menunggu worker ekstraksi...');
+    for (var attempt = 0; attempt < 40; attempt++) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final current = await api.extraction(encounterId, extractionId);
+      final status = current['status'] as String? ?? 'pending';
+      if (status == 'succeeded') {
+        return {
+          'id': extractionId,
+          'transcription_id': transcriptionId,
+          'data': current['data'],
+        };
+      }
+      if (status == 'failed') {
+        throw ApiFailure(
+          502,
+          current['error_code'] as String? ?? 'extraction_failed',
+        );
+      }
+      onStatus?.call('Status ekstraksi: $status');
     }
+    throw const ApiFailure(504, 'extraction_timeout');
   }
 
-  void markHandledByDoctor(String id) {
-    final idx = _patients.indexWhere((p) => p.id == id);
-    if (idx != -1) {
-      _patients[idx] = _patients[idx].copyWith(
-        handlingStatus: 'Selesai / Pindah Ruang (ICU)',
-        isCompleted: true,
-        satusehatSynced: true,
+  Future<void> saveManualTranscript(String encounterId, String transcript, {String source = 'manual_text'}) async {
+    await api.submitTranscript(encounterId, newUuid(), transcript, source: source);
+  }
+
+  Future<Map<String, dynamic>> saveAndVerify(
+    String encounterId,
+    Map<String, dynamic> data, {
+    String? extractionId,
+  }) async {
+    Map<String, dynamic>? existing;
+    try {
+      existing = Map<String, dynamic>.from(
+        await api.assessment(encounterId) as Map,
       );
-      notifyListeners();
+    } on ApiFailure catch (error) {
+      if (error.status != 404) rethrow;
     }
+    final encounter = await api.encounter(encounterId);
+    final version = existing?['encounter_version'] as int? ?? encounter['version'] as int;
+    final saved = await api.saveAssessment(
+      encounterId,
+      version,
+      data,
+      initial: existing == null,
+      sourceExtractionId: extractionId,
+    );
+    final current = Map<String, dynamic>.from(
+      await api.assessment(encounterId) as Map,
+    );
+    if (current['id'] != saved['id']) {
+      throw const ApiFailure(409, 'assessment_changed');
+    }
+    final verified = await api.verify(
+      encounterId,
+      saved['id'] as String,
+      current['encounter_version'] as int,
+    );
+    return Map<String, dynamic>.from(verified as Map);
   }
 
-  void markSatusehatSynced(String id) {
-    final idx = _patients.indexWhere((p) => p.id == id);
-    if (idx != -1) {
-      _patients[idx] = _patients[idx].copyWith(satusehatSynced: true);
+  Future<String> loadTranscript(String encounterId) async {
+    final rows = await api.transcripts(encounterId) as List;
+    final text = rows.isEmpty
+        ? ''
+        : (rows.last as Map)['transcript'] as String? ?? '';
+    final index = _patients.indexWhere((p) => p.id == encounterId);
+    if (index != -1) {
+      _patients[index] = _patients[index].copyWith(originalTranscript: text);
       notifyListeners();
     }
+    return text;
   }
 
-  void _seedDummyPatients() {
-    _patients.addAll([
-      PatientTriage(
-        id: '042',
-        queueNumber: '#042',
-        name: 'Tn. Hendra Gunawan',
-        ageYears: 45,
-        gender: 'Laki-laki',
-        ageGroup: IITTAgeGroup.adult,
-        arrivalTime: '2 mnt lalu',
-        priority: TriagePriority.red,
-        chiefComplaint: 'Nyeri dada berat & sesak napas akut',
-        painScaleNrs: 8,
-        bedLabel: 'Bed Resusitasi 01',
-        objectiveTriggers: const [
-          'SpO2 89% (Oksigen kritis di bawah 90%)',
-          'Nyeri dada berat & sesak napas (Risiko kardiorespirasi tinggi)',
-          'RR 28 x/mnt & Nadi 118 x/mnt di atas ambang takikardia/takipnea',
-        ],
-        vitalHistory: const [
-          VitalHistoryEntry(
-            timeLabel: '13:42 WIB • Evaluasi Pasca-O2 (Terkini)',
-            sourceBadge: '✓ Monitor Bed 01',
-            vitalsLine: 'SpO2: 93% (↑)  •  TD: 145/90  •  Nadi: 110 x/mnt',
-            note: 'O2 NRM 10 Lpm terpasang oleh Ns. S. Rahayu',
-            isLatest: true,
-          ),
-          VitalHistoryEntry(
-            timeLabel: '13:40 WIB • Triase Awal Masuk IGD',
-            sourceBadge: '🎙 Suara AI VITA',
-            vitalsLine: 'SpO2: 89% (!)  •  TD: 150/95  •  Nadi: 118 x/mnt',
-            note: 'Hipoksia kritis & nyeri dada kiri — Prioritas 1 Merah',
-          ),
-          VitalHistoryEntry(
-            timeLabel: '13:25 WIB • Pra-Rumah Sakit (Ambulan)',
-            sourceBadge: '🚑 Rujukan Awal',
-            vitalsLine: 'SpO2: 90%  •  TD: 155/95  •  Nadi: 120 x/mnt',
-            note: 'Keluhan nyeri dada mendadak 30 menit SMRS',
-          ),
-        ],
-        vitals: VitalsData(
-          systolicBp: 150,
-          diastolicBp: 95,
-          heartRate: 118,
-          respiratoryRate: 28,
-          spo2: 89,
-          temperatureC: 36.8,
-          avpu: 'Sadar Penuh (Alert / A)',
-        ),
-      ),
-      PatientTriage(
-        id: '041',
-        queueNumber: '#041',
-        name: 'An. Nabila Putri',
-        ageYears: 8,
-        gender: 'Perempuan',
-        ageGroup: IITTAgeGroup.pediatric,
-        arrivalTime: '9 mnt lalu',
-        priority: TriagePriority.yellow,
-        chiefComplaint: 'Demam tinggi persisten & muntah terus-menerus',
-        painScaleNrs: 5,
-        bedLabel: 'Bed Observasi Anak 01',
-        objectiveTriggers: const [
-          'Protokol Pediatrik (< 12 th): Suhu 39,2°C (Febris tinggi)',
-          'Nadi 132 x/mnt di atas batas normal usia anak',
-          'Risiko dehidrasi akibat muntah persisten',
-        ],
-        vitals: VitalsData(
-          systolicBp: 102,
-          diastolicBp: 68,
-          heartRate: 132,
-          respiratoryRate: 24,
-          spo2: 97,
-          temperatureC: 39.2,
-          avpu: 'Sadar Penuh (Alert / A)',
-        ),
-      ),
-      PatientTriage(
-        id: '039',
-        queueNumber: '#039',
-        name: 'Tn. Budi Santoso',
-        ageYears: 27,
-        gender: 'Laki-laki',
-        ageGroup: IITTAgeGroup.adult,
-        arrivalTime: '18 mnt lalu',
-        priority: TriagePriority.green,
-        chiefComplaint: 'Vulnus laceratum (luka robek ringan) antebrachii',
-        painScaleNrs: 3,
-        bedLabel: 'Bed Tindakan Minor 02',
-        objectiveTriggers: const [
-          'Seluruh tanda vital dalam batas normal (SpO2 99%, TD 120/80)',
-          'Luka robek minor tanpa perdarahan aktif masif',
-        ],
-        vitals: VitalsData(
-          systolicBp: 120,
-          diastolicBp: 80,
-          heartRate: 76,
-          respiratoryRate: 16,
-          spo2: 99,
-          temperatureC: 36.5,
-          avpu: 'Sadar Penuh (Alert / A)',
-        ),
-      ),
-      // Seeded History Patients matching halaman riwayat triase (Selesai & SATUSEHAT).png
-      PatientTriage(
-        id: '036',
-        queueNumber: '#036',
-        name: 'An. Rafi Pratama',
-        ageYears: 6,
-        gender: 'Anak Laki-laki',
-        ageGroup: IITTAgeGroup.pediatric,
-        arrivalTime: 'Selesai 12:40 WIB',
-        verifiedAt: '12:40 WIB',
-        priority: TriagePriority.yellow,
-        chiefComplaint: 'Asma bronkial akut • Nebulisasi Selesai (Pulang)',
-        painScaleNrs: 3,
-        handlingStatus: 'Selesai / Rawat Jalan (Pulang)',
-        isCompleted: true,
-        satusehatSynced: true,
-        bedLabel: 'Bed Observasi Anak 02',
-        outcomeSummary: 'Pasien #036 — Nebulisasi Selesai (Pulang)',
-        originalTranscript: '"Pasien anak laki-laki 6 tahun, riwayat asma bronkial akut, sesak napas mereda pasca nebulisasi Ventolin. SpO2 naik ke 98%, nadi 104, RR 22, suhu 36,7, sadar penuh."',
-        vitalHistory: const [
-          VitalHistoryEntry(
-            timeLabel: '12:40 WIB • Evaluasi Pasca-Nebulisasi',
-            sourceBadge: '✓ Siap Pulang',
-            vitalsLine: 'SpO2: 98% (↑)  •  TD: 100/65  •  Nadi: 104 x/mnt',
-            note: 'Wheezing minimal, pasien diperbolehkan rawat jalan',
-            isLatest: true,
-          ),
-          VitalHistoryEntry(
-            timeLabel: '12:05 WIB • Triase Awal Masuk IGD',
-            sourceBadge: '🎙 Suara AI VITA',
-            vitalsLine: 'SpO2: 92%  •  RR: 32 x/mnt  •  Nadi: 124 x/mnt',
-            note: 'Asma eksaserbasi sedang — Prioritas 2 Kuning',
-          ),
-        ],
-        objectiveTriggers: const [
-          'Asma bronkial akut anak dengan respons optimal terhadap nebulisasi',
-        ],
-        vitals: VitalsData(
-          systolicBp: 100,
-          diastolicBp: 65,
-          heartRate: 104,
-          respiratoryRate: 22,
-          spo2: 98,
-          temperatureC: 36.7,
-          avpu: 'Sadar Penuh (Alert / A)',
-        ),
-      ),
-      PatientTriage(
-        id: '035',
-        queueNumber: '#035',
-        name: 'Ny. Dina Kartika',
-        ageYears: 29,
-        gender: 'Perempuan',
-        ageGroup: IITTAgeGroup.adult,
-        arrivalTime: 'Selesai 12:15 WIB',
-        verifiedAt: '12:15 WIB',
-        priority: TriagePriority.green,
-        chiefComplaint: 'Luka jahit ringan • Rawat Jalan Selesai',
-        painScaleNrs: 2,
-        handlingStatus: 'Selesai / Rawat Jalan (Pulang)',
-        isCompleted: true,
-        satusehatSynced: true,
-        bedLabel: 'Bed Tindakan Minor 01',
-        outcomeSummary: 'Pasien #035 — Rawat Jalan Selesai',
-        objectiveTriggers: const [
-          'Tindakan hecting minor selesai tanpa komplikasi',
-        ],
-        vitals: VitalsData(
-          systolicBp: 118,
-          diastolicBp: 76,
-          heartRate: 132,
-          respiratoryRate: 18,
-          spo2: 97,
-          temperatureC: 39.2,
-          avpu: 'Sadar Penuh (Alert / A)',
-        ),
-      ),
-      PatientTriage(
-        id: '034',
-        queueNumber: '#034',
-        name: 'Tn. Slamet Widodo',
-        ageYears: 51,
-        gender: 'Laki-laki',
-        ageGroup: IITTAgeGroup.adult,
-        arrivalTime: 'Selesai 11:45 WIB',
-        verifiedAt: '11:45 WIB',
-        priority: TriagePriority.green,
-        chiefComplaint: 'Kolik abdomen • Observasi & Injeksi Selesai',
-        painScaleNrs: 2,
-        handlingStatus: 'Selesai / Rawat Jalan (Pulang)',
-        isCompleted: true,
-        satusehatSynced: true,
-        bedLabel: 'Bed Observasi 04',
-        outcomeSummary: 'Pasien #034 — Observasi & Injeksi Selesai',
-        objectiveTriggers: const [
-          'Nyeri abdomen terkendali pasca terapi analgetik IV',
-        ],
-        vitals: VitalsData(
-          systolicBp: 120,
-          diastolicBp: 80,
-          heartRate: 76,
-          respiratoryRate: 16,
-          spo2: 99,
-          temperatureC: 36.6,
-          avpu: 'Sadar Penuh (Alert / A)',
-        ),
-      ),
-    ]);
+  Future<void> cancelEncounter(PatientTriage patient, String reason) async {
+    await api.cancelEncounter(
+      patient.encounterId,
+      patient.encounterVersion,
+      reason,
+    );
+    await loadWorklist();
+  }
+
+  Future<void> logout() async {
+    try {
+      await api.logout();
+    } finally {
+      identity = null;
+      facility = null;
+      _patients.clear();
+      loadError = null;
+      lastSynced = null;
+      notifyListeners();
+    }
   }
 }
