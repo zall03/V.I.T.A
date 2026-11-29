@@ -42,7 +42,7 @@ services:
       SATUSEHAT_CLIENT_SECRET: ${SATUSEHAT_CLIENT_SECRET:-}
       SATUSEHAT_ORG_ID: ${SATUSEHAT_ORG_ID:-}
     ports:
-      - '127.0.0.1:8080:8080'
+      - '8081:8080'
     depends_on:
       migrate:
         condition: service_completed_successfully
