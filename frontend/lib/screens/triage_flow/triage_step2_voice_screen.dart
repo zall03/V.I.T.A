@@ -135,12 +135,18 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen> {
       );
       if (!mounted) return;
       final data = result['data'];
+      final warnings = (result['warnings'] as List?)
+              ?.whereType<String>()
+              .toList() ??
+          const <String>[];
       _openVerification(
         extractedData: data is Map
             ? Map<String, dynamic>.from(data)
             : null,
         extractionId: result['id'] as String?,
         transcript: transcript,
+        extractionWarnings: warnings,
+        extractionProvider: result['provider'] as String?,
       );
     } catch (error) {
       if (!mounted) return;
@@ -180,6 +186,8 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen> {
     required Map<String, dynamic>? extractedData,
     required String? extractionId,
     required String transcript,
+    List<String> extractionWarnings = const [],
+    String? extractionProvider,
   }) {
     Navigator.push(
       context,
@@ -190,6 +198,8 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen> {
           extractedData: extractedData,
           extractionId: extractionId,
           transcript: transcript,
+          extractionWarnings: extractionWarnings,
+          extractionProvider: extractionProvider,
         ),
       ),
     );

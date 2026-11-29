@@ -14,6 +14,8 @@ class TriageStep3VerifyScreen extends StatefulWidget {
   final Map<String, dynamic>? extractedData;
   final String? extractionId;
   final String transcript;
+  final List<String> extractionWarnings;
+  final String? extractionProvider;
 
   const TriageStep3VerifyScreen({
     super.key,
@@ -22,6 +24,8 @@ class TriageStep3VerifyScreen extends StatefulWidget {
     required this.extractedData,
     required this.extractionId,
     required this.transcript,
+    this.extractionWarnings = const [],
+    this.extractionProvider,
   });
 
   @override
@@ -40,10 +44,17 @@ class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
   bool _saving = false;
   String? _error;
 
+  Map<String, dynamic> _clinicalSource() {
+    final raw = widget.extractedData ?? const <String, dynamic>{};
+    return raw['data'] is Map
+        ? Map<String, dynamic>.from(raw['data'] as Map)
+        : raw;
+  }
+
   @override
   void initState() {
     super.initState();
-    final data = widget.extractedData ?? const <String, dynamic>{};
+    final data = _clinicalSource();
     _complaintController = TextEditingController(
       text: (data['chief_complaint'] as String?)?.trim() ?? '',
     );
@@ -161,7 +172,7 @@ class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
   }
 
   Map<String, dynamic> _buildClinicalData() {
-    final originals = _sanitizeFindings(widget.extractedData?['symptoms']);
+    final originals = _sanitizeFindings(_clinicalSource()['symptoms']);
     final symptoms = _symptomsController.text
         .split(',')
         .map((item) => item.trim())
@@ -443,7 +454,7 @@ class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
                     child: Text(
                       widget.extractedData == null
                           ? 'Form diisi manual. Periksa setiap nilai sebelum verifikasi.'
-                          : 'Nilai di bawah berasal dari ekstraksi AI. Periksa dan koreksi sebelum verifikasi.',
+                          : 'Nilai di bawah berasal dari ekstraksi AI${widget.extractionProvider != null ? ' (${widget.extractionProvider})' : ''}. Periksa dan koreksi sebelum verifikasi.',
                       style: const TextStyle(
                         fontSize: 12,
                         color: AppColors.textSecondary,
@@ -451,6 +462,30 @@ class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
                       ),
                     ),
                   ),
+                  if (widget.extractionWarnings.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF8E1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFFFE082)),
+                      ),
+                      child: Text(
+                        widget.extractionWarnings.contains(
+                                'mock_unrecognized_input_manual_review_required',
+                              )
+                            ? 'Server AI masih menggunakan mode mock (hanya mengenali teks sintetik). Aktifkan Gemini di server untuk ekstraksi percakapan bebas, atau isi form secara manual.'
+                            : 'Peringatan AI: ${widget.extractionWarnings.join(', ')}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF795548),
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 18),
                   const Text(
                     '1. KELUHAN & RIWAYAT',

@@ -268,10 +268,23 @@ class TriageProvider extends ChangeNotifier {
       final current = await api.extraction(encounterId, extractionId);
       final status = current['status'] as String? ?? 'pending';
       if (status == 'succeeded') {
+        final raw = current['data'];
+        final extractionResult = raw is Map
+            ? Map<String, dynamic>.from(raw)
+            : <String, dynamic>{};
+        final clinicalData = extractionResult['data'] is Map
+            ? Map<String, dynamic>.from(extractionResult['data'] as Map)
+            : extractionResult;
         return {
           'id': extractionId,
           'transcription_id': transcriptionId,
-          'data': current['data'],
+          'data': clinicalData,
+          'warnings': extractionResult['warnings'] ?? const <dynamic>[],
+          'missing_fields':
+              extractionResult['missing_fields'] ?? const <dynamic>[],
+          'evidence': extractionResult['evidence'] ?? const <dynamic>[],
+          'provider': extractionResult['provider'],
+          'model_name': extractionResult['model_name'],
         };
       }
       if (status == 'failed') {

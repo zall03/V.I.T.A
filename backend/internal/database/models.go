@@ -99,6 +99,36 @@ type Facility struct {
 	CreatedAt       pgtype.Timestamptz
 }
 
+type FhirOutbox struct {
+	ID             uuid.UUID
+	EncounterID    uuid.UUID
+	FhirResourceID uuid.UUID
+	OperationKey   uuid.UUID
+	Status         string
+	Attempts       int32
+	LastErrorCode  pgtype.Text
+	RemoteID       pgtype.Text
+	CreatedBy      uuid.UUID
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	SubmittedAt    pgtype.Timestamptz
+}
+
+type FhirResource struct {
+	ID               uuid.UUID
+	EncounterID      uuid.UUID
+	AssessmentID     uuid.UUID
+	ResourceType     string
+	ResourceKey      string
+	MappingVersion   string
+	ResourcePayload  []byte
+	RemoteResourceID pgtype.Text
+	Status           string
+	CreatedBy        uuid.UUID
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
 type Patient struct {
 	ID                  uuid.UUID
 	FacilityID          uuid.UUID

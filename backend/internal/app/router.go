@@ -6,6 +6,8 @@ import (
 	"backend/internal/encounter"
 	"backend/internal/extraction"
 	"backend/internal/facility"
+	"backend/internal/integration/fhir"
+	"backend/internal/integration/satusehat"
 	"backend/internal/patient"
 	"backend/internal/platform"
 	"backend/internal/transcription"
@@ -72,5 +74,14 @@ func Router(pool *pgxpool.Pool, cfg platform.Config, log *slog.Logger) (*gin.Eng
 	(transcription.Handler{Service: &transcription.Service{Repo: er}}).Routes(clinical)
 	(assessment.Handler{Service: &assessment.Service{Repo: er}}).Routes(clinical)
 	(extraction.Handler{Service: &extraction.Service{Repo: er}}).Routes(clinical)
+	ssCfg, e := satusehat.LoadConfig()
+	if e != nil {
+		return nil, e
+	}
+	ssClient, e := satusehat.NewClient(ssCfg)
+	if e != nil {
+		return nil, e
+	}
+	(fhir.Handler{Service: &fhir.Service{Repo: er, Gateway: ssClient}}).Routes(clinical)
 	return r, nil
 }
