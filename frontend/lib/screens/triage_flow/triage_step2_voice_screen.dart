@@ -164,6 +164,14 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen>
           _transcriptController.text = combined;
           _source = 'on_device_stt';
         });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Transkripsi selesai. Ketuk "Ekstrak AI ke Form" untuk mengisi form.',
+            ),
+            duration: Duration(seconds: 3),
+          ),
+        );
       } else {
         if (!await _speech.hasModel()) {
           if (!mounted) return;
@@ -302,10 +310,15 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen>
       );
     } catch (error) {
       if (!mounted) return;
-      setState(() {
-        _error =
-            '${widget.provider.friendlyError(error)} Anda tetap dapat mengisi form secara manual.';
-      });
+      final msg =
+          '${widget.provider.friendlyError(error)} Anda tetap dapat mengisi form secara manual.';
+      setState(() => _error = msg);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          duration: const Duration(seconds: 4),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _extracting = false);
     }
@@ -759,47 +772,6 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen>
                       ],
                     ),
                   ),
-                  if (_extracting && _status != null) ...[
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _status!,
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFF3F3),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0xFFF3C4C4)),
-                      ),
-                      child: Text(
-                        _error!,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: Color(0xFF7A271A),
-                        ),
-                      ),
-                    ),
-                  ],
                   const SizedBox(height: 14),
                 ],
               ),
@@ -880,7 +852,54 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen>
                       textAlign: TextAlign.center,
                     ),
                   ],
-                  const SizedBox(height: 14),
+                  if (_extracting && _status != null) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            _status!,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.primaryDeep,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF3F3),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFF3C4C4)),
+                      ),
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFF7A271A),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
@@ -975,20 +994,20 @@ class _TriageStep2VoiceScreenState extends State<TriageStep2VoiceScreen>
                                 : const Row(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
+                                      Icon(
+                                        Icons.auto_awesome_rounded,
+                                        size: 16,
+                                      ),
+                                      SizedBox(width: 5),
                                       Flexible(
                                         child: Text(
-                                          'Ekstrak ke Form',
+                                          'Ekstrak AI ke Form',
                                           style: TextStyle(
-                                            fontSize: 14,
+                                            fontSize: 13.5,
                                             fontWeight: FontWeight.w700,
                                           ),
                                           overflow: TextOverflow.ellipsis,
                                         ),
-                                      ),
-                                      SizedBox(width: 5),
-                                      Icon(
-                                        Icons.arrow_forward_rounded,
-                                        size: 18,
                                       ),
                                     ],
                                   ),

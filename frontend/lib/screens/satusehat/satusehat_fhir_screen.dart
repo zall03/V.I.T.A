@@ -26,7 +26,7 @@ class _SatusehatFhirScreenState extends State<SatusehatFhirScreen> {
   bool _loading = true;
   bool _busy = false;
   String? _error;
-  String _mode = 'mock';
+  String _mode = 'sandbox';
   Map<String, dynamic> _summary = const {};
   List<Map<String, dynamic>> _resources = const [];
   List<Map<String, dynamic>> _outbox = const [];
@@ -52,7 +52,7 @@ class _SatusehatFhirScreenState extends State<SatusehatFhirScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _mode = status['mode'] as String? ?? 'mock';
+        _mode = status['mode'] as String? ?? 'sandbox';
         _summary = Map<String, dynamic>.from(
           (status['summary'] as Map?) ?? const {},
         );
@@ -186,13 +186,15 @@ class _SatusehatFhirScreenState extends State<SatusehatFhirScreen> {
                                       borderRadius: BorderRadius.circular(999),
                                     ),
                                     child: Text(
-                                      'Mode: ${_mode.toUpperCase()}',
+                                      _mode == 'sandbox'
+                                          ? 'SATUSEHAT SANDBOX'
+                                          : 'SERVER BELUM SANDBOX',
                                       style: TextStyle(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w800,
                                         color: _mode == 'sandbox'
                                             ? AppColors.primaryDeep
-                                            : const Color(0xFF795548),
+                                            : const Color(0xFFB42318),
                                       ),
                                     ),
                                   ),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/api/vita_api.dart';
 import '../core/utils/uuid.dart';
 import '../models/patient_triage.dart';
+import '../models/triage_enums.dart';
 
 class TriageProvider extends ChangeNotifier {
   TriageProvider({VitaApi? api})
@@ -228,12 +229,19 @@ class TriageProvider extends ChangeNotifier {
   Future<PatientTriage> startTriage({
     required String? fullName,
     required String sex,
+    IITTAgeGroup ageGroup = IITTAgeGroup.adult,
+    int? estimatedAgeYears,
   }) async {
     final name = fullName?.trim();
+    final defaultAge = ageGroup == IITTAgeGroup.pediatric ? 6 : 30;
+    final rawAge = estimatedAgeYears ?? defaultAge;
+    final ageYears = rawAge <= 0 ? defaultAge : rawAge.clamp(1, 120);
+    final birthYear = DateTime.now().year - ageYears;
+    final birthDate = '$birthYear-01-01';
     final patient = await api.createPatient({
       'identity_status': 'temporary',
       'full_name': name == null || name.isEmpty ? null : name,
-      'birth_date': null,
+      'birth_date': birthDate,
       'sex': sex,
     });
     final created = await api.createEncounter(patient['id'] as String);

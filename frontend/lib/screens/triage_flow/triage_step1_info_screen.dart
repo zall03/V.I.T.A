@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/constants/app_colors.dart';
+import '../../models/triage_enums.dart';
 import '../../providers/triage_provider.dart';
 import '../../widgets/vita_step_app_bar.dart';
 import '../profile/nurse_profile_screen.dart';
@@ -17,6 +18,8 @@ class TriageStep1InfoScreen extends StatefulWidget {
 
 class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
   final _nameController = TextEditingController();
+  final _ageController = TextEditingController(text: '30');
+  IITTAgeGroup _ageGroup = IITTAgeGroup.adult;
   String _gender = 'male';
   bool _creating = false;
   String? _error;
@@ -24,6 +27,7 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
   @override
   void dispose() {
     _nameController.dispose();
+    _ageController.dispose();
     super.dispose();
   }
 
@@ -33,9 +37,12 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
       _error = null;
     });
     try {
+      final parsedAge = int.tryParse(_ageController.text.trim());
       final patient = await widget.provider.startTriage(
         fullName: _nameController.text,
         sex: _gender,
+        ageGroup: _ageGroup,
+        estimatedAgeYears: parsedAge,
       );
       if (!mounted) return;
       await Navigator.push(
@@ -273,20 +280,87 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
                     ),
                   ),
                   const SizedBox(height: 18),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceSubtle,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.borderLight),
-                    ),
-                    child: const Text(
-                      'Tanggal lahir belum dikumpulkan pada alur ini. Usia pasien akan tampil "belum diisi" sampai data admisi tersedia.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
-                        height: 1.4,
+                  const Row(
+                    children: [
+                      Text(
+                        'KELOMPOK USIA (PROTOKOL IITT)',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textSecondary,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      Text(
+                        ' *',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.primaryBlue,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _ageGroupCard(
+                          group: IITTAgeGroup.adult,
+                          title: 'DEWASA',
+                          range: '≥ 12 Tahun',
+                          desc: 'Protokol Dewasa',
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _ageGroupCard(
+                          group: IITTAgeGroup.pediatric,
+                          title: 'ANAK',
+                          range: '< 12 Tahun',
+                          desc: 'Protokol Pediatrik',
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _ageController,
+                    keyboardType: TextInputType.number,
+                    onChanged: (val) {
+                      final parsed = int.tryParse(val.trim());
+                      if (parsed != null && parsed > 0) {
+                        final nextGroup = parsed < 12
+                            ? IITTAgeGroup.pediatric
+                            : IITTAgeGroup.adult;
+                        if (nextGroup != _ageGroup) {
+                          setState(() => _ageGroup = nextGroup);
+                        }
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'Perkiraan Usia (Tahun)',
+                      hintText: 'Contoh: 30 atau 6',
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: const BorderSide(
+                          color: AppColors.primaryBlue,
+                          width: 1.5,
+                        ),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 14,
                       ),
                     ),
                   ),
@@ -377,6 +451,82 @@ class _TriageStep1InfoScreenState extends State<TriageStep1InfoScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _ageGroupCard({
+    required IITTAgeGroup group,
+    required String title,
+    required String range,
+    required String desc,
+  }) {
+    final isSelected = _ageGroup == group;
+    return InkWell(
+      onTap: () {
+        setState(() {
+          _ageGroup = group;
+          _ageController.text = group == IITTAgeGroup.adult ? '30' : '6';
+        });
+      },
+      borderRadius: BorderRadius.circular(12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isSelected ? AppColors.primaryTint : Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSelected ? AppColors.primaryBlue : AppColors.border,
+            width: isSelected ? 1.8 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: isSelected
+                        ? AppColors.primaryDeep
+                        : AppColors.textSecondary,
+                  ),
+                ),
+                Icon(
+                  isSelected
+                      ? Icons.check_circle_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                  size: 18,
+                  color: isSelected
+                      ? AppColors.primaryDeep
+                      : AppColors.textSubtle,
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              range,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: AppColors.navyDark,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              desc,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
