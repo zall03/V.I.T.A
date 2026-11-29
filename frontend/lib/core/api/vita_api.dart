@@ -240,6 +240,22 @@ class VitaApi {
     '/encounters/$id/assessment/verify',
     body: {'assessment_id': assessmentId, 'version': version},
   );
+  Future<Map<String, dynamic>> fhirStatus(String id) async =>
+      Map<String, dynamic>.from(
+        await _send('GET', '/encounters/$id/fhir/status') as Map,
+      );
+  Future<List<dynamic>> fhirResources(String id) async =>
+      await _send('GET', '/encounters/$id/fhir/resources') as List;
+  Future<List<dynamic>> fhirPrepare(String id) async =>
+      await _send('POST', '/encounters/$id/fhir/prepare') as List;
+  Future<Map<String, dynamic>> fhirSubmit(String id) async =>
+      Map<String, dynamic>.from(
+        await _send('POST', '/encounters/$id/fhir/submit') as Map,
+      );
+  Future<Map<String, dynamic>> fhirRetry(String id) async =>
+      Map<String, dynamic>.from(
+        await _send('POST', '/encounters/$id/fhir/retry') as Map,
+      );
   void close() => _client.close();
 }
 

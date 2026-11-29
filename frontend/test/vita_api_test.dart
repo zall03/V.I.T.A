@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:vita_mobile/core/api/vita_api.dart';
 import 'package:vita_mobile/models/patient_triage.dart';
 import 'package:vita_mobile/providers/triage_provider.dart';
+import 'package:vita_mobile/screens/satusehat/satusehat_fhir_screen.dart';
 import 'package:vita_mobile/screens/triage_flow/triage_step3_verify_screen.dart';
 
 void main() {
@@ -158,6 +159,72 @@ void main() {
     expect(find.text('89%'), findsOneWidget);
     expect(find.text('30'), findsOneWidget);
     expect(find.textContaining('periksa_ulang'), findsOneWidget);
+    provider.dispose();
+  });
+
+  testWidgets('SatusehatFhirScreen loads status and submits prepared resource', (tester) async {
+    var submitted = false;
+    final api = VitaApi(
+      baseUrl: 'http://localhost:8080',
+      client: MockClient((r) async {
+        if (r.url.path.endsWith('/auth/login')) {
+          return http.Response('{"data":{"access_token":"access","refresh_token":"refresh"}}', 200);
+        }
+        if (r.url.path.endsWith('/auth/me')) {
+          return http.Response('{"data":{"id":"u1","role":"nurse","name":"Nurse"}}', 200);
+        }
+        if (r.url.path.endsWith('/facilities/me')) {
+          return http.Response('{"data":{"id":"f1","name":"IGD"}}', 200);
+        }
+        if (r.url.path.endsWith('/encounters')) {
+          return http.Response('{"data":[]}', 200);
+        }
+        if (r.url.path.endsWith('/fhir/status')) {
+          return http.Response(jsonEncode({
+            'data': {
+              'mode': 'sandbox',
+              'summary': {'prepared': submitted ? 0 : 1, 'submitted': submitted ? 1 : 0, 'failed': 0},
+              'outbox': [],
+            },
+          }), 200);
+        }
+        if (r.url.path.endsWith('/fhir/resources')) {
+          return http.Response(jsonEncode({
+            'data': [
+              {
+                'id': 'r1',
+                'resource_key': 'Encounter',
+                'status': submitted ? 'submitted' : 'prepared',
+                'remote_resource_id': submitted ? 'ss-enc-99' : null,
+                'payload': {'resourceType': 'Encounter', 'status': 'finished'},
+              },
+            ],
+          }), 200);
+        }
+        if (r.url.path.endsWith('/fhir/submit')) {
+          submitted = true;
+          return http.Response('{"data":{"mode":"sandbox","submissions":[]}}', 200);
+        }
+        return http.Response('{"error":{"code":"not_found"}}', 404);
+      }),
+    );
+    final provider = TriageProvider(api: api);
+    await provider.login('nurse@example.test', 'synthetic-password');
+    final patient = PatientTriage.fromBackend(
+      patient: {'id': 'p1', 'full_name': 'Budi', 'sex': 'male', 'identity_status': 'temporary'},
+      encounter: {'id': 'enc-1', 'patient_id': 'p1', 'status': 'ready_for_triage', 'version': 2},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SatusehatFhirScreen(provider: provider, patient: patient),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Mode: SANDBOX'), findsOneWidget);
+    expect(find.text('Siap: 1'), findsOneWidget);
+    await tester.tap(find.text('Kirim SATUSEHAT'));
+    await tester.pumpAndSettle();
+    expect(find.text('Terkirim: 1'), findsOneWidget);
     provider.dispose();
   });
 }

@@ -6,6 +6,7 @@ import '../../providers/triage_provider.dart';
 import '../../widgets/transcript_accordion.dart';
 import '../../widgets/vita_step_app_bar.dart';
 import '../profile/nurse_profile_screen.dart';
+import '../satusehat/satusehat_fhir_screen.dart';
 
 class TriageStep4ResultScreen extends StatefulWidget {
   final TriageProvider provider;
@@ -244,6 +245,31 @@ class _TriageStep4ResultScreenState extends State<TriageStep4ResultScreen> {
               top: false,
               child: Column(
                 children: [
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: OutlinedButton.icon(
+                      onPressed: _finishing
+                          ? null
+                          : () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => SatusehatFhirScreen(
+                                    provider: widget.provider,
+                                    patient: p,
+                                  ),
+                                ),
+                              );
+                            },
+                      icon: const Icon(Icons.cloud_upload_outlined, size: 19),
+                      label: const Text(
+                        'Kirim ke SATUSEHAT (FHIR R4)',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
                     height: 52,

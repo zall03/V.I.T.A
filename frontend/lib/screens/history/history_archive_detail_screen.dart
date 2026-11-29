@@ -7,6 +7,7 @@ import '../../widgets/transcript_accordion.dart';
 import '../../widgets/vita_step_app_bar.dart';
 import '../../widgets/vital_history_section.dart';
 import '../profile/nurse_profile_screen.dart';
+import '../satusehat/satusehat_fhir_screen.dart';
 
 class HistoryArchiveDetailScreen extends StatefulWidget {
   final TriageProvider provider;
@@ -322,6 +323,33 @@ class _HistoryArchiveDetailScreenState
               top: false,
               child: Column(
                 children: [
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primaryDeep,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => SatusehatFhirScreen(
+                              provider: widget.provider,
+                              patient: _patient,
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.cloud_upload_outlined, size: 19),
+                      label: const Text(
+                        'Kirim ke SATUSEHAT (FHIR R4)',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
                     height: 50,
