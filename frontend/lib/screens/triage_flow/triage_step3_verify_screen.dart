@@ -268,67 +268,20 @@ class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
   }
 
   Future<void> _editBloodPressure() async {
-    final systolic = TextEditingController(
-      text: _vitals.systolicBp > 0 ? '${_vitals.systolicBp}' : '',
-    );
-    final diastolic = TextEditingController(
-      text: _vitals.diastolicBp > 0 ? '${_vitals.diastolicBp}' : '',
-    );
-    final saved = await showDialog<bool>(
+    final result = await showDialog<({int systolic, int diastolic})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Tekanan Darah'),
-        content: Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: systolic,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                  labelText: 'Sistolik',
-                  suffixText: 'mmHg',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextField(
-                controller: diastolic,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                  labelText: 'Diastolik',
-                  suffixText: 'mmHg',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Batal'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Simpan'),
-          ),
-        ],
+      builder: (_) => _BloodPressureDialog(
+        initialSystolic: _vitals.systolicBp,
+        initialDiastolic: _vitals.diastolicBp,
       ),
     );
-    if (saved == true) {
-      setState(() {
-        _vitals = _vitals.copyWith(
-          systolicBp: int.tryParse(systolic.text) ?? 0,
-          diastolicBp: int.tryParse(diastolic.text) ?? 0,
-        );
-      });
-    }
-    systolic.dispose();
-    diastolic.dispose();
+    if (!mounted || result == null) return;
+    setState(() {
+      _vitals = _vitals.copyWith(
+        systolicBp: result.systolic,
+        diastolicBp: result.diastolic,
+      );
+    });
   }
 
   Future<void> _editNumber({
@@ -339,50 +292,18 @@ class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
     required bool decimal,
     required void Function(double value) onSave,
   }) async {
-    final controller = TextEditingController(
-      text: current > 0
-          ? (decimal
-                ? current.toStringAsFixed(1).replaceAll('.', ',')
-                : current.toStringAsFixed(0))
-          : '',
-    );
-    final saved = await showDialog<bool>(
+    final value = await showDialog<double>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.numberWithOptions(decimal: decimal),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(
-              decimal ? RegExp(r'[0-9.,]') : RegExp(r'[0-9]'),
-            ),
-          ],
-          decoration: InputDecoration(
-            labelText: label,
-            suffixText: suffix,
-            border: const OutlineInputBorder(),
-            helperText: 'Kosongkan jika belum diukur.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Batal'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Simpan'),
-          ),
-        ],
+      builder: (_) => _VitalNumberDialog(
+        title: title,
+        label: label,
+        suffix: suffix,
+        current: current,
+        decimal: decimal,
       ),
     );
-    if (saved == true) {
-      final normalized = controller.text.replaceAll(',', '.');
-      onSave(double.tryParse(normalized) ?? 0);
-    }
-    controller.dispose();
+    if (!mounted || value == null) return;
+    onSave(value);
   }
 
   @override
@@ -845,6 +766,228 @@ class _TriageStep3VerifyScreenState extends State<TriageStep3VerifyScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _BloodPressureDialog extends StatefulWidget {
+  final int initialSystolic;
+  final int initialDiastolic;
+
+  const _BloodPressureDialog({
+    required this.initialSystolic,
+    required this.initialDiastolic,
+  });
+
+  @override
+  State<_BloodPressureDialog> createState() => _BloodPressureDialogState();
+}
+
+class _BloodPressureDialogState extends State<_BloodPressureDialog> {
+  late final TextEditingController _systolicController;
+  late final TextEditingController _diastolicController;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _systolicController = TextEditingController(
+      text: widget.initialSystolic > 0 ? '${widget.initialSystolic}' : '',
+    );
+    _diastolicController = TextEditingController(
+      text: widget.initialDiastolic > 0 ? '${widget.initialDiastolic}' : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _systolicController.dispose();
+    _diastolicController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final sysText = _systolicController.text.trim();
+    final diaText = _diastolicController.text.trim();
+    if (sysText.isEmpty && diaText.isEmpty) {
+      Navigator.pop(context, (systolic: 0, diastolic: 0));
+      return;
+    }
+    final sys = int.tryParse(sysText);
+    final dia = int.tryParse(diaText);
+    if (sys == null || dia == null || sys <= 0 || dia <= 0) {
+      setState(() {
+        _errorText = 'Isi sistolik dan diastolik, atau kosongkan keduanya.';
+      });
+      return;
+    }
+    Navigator.pop(context, (systolic: sys, diastolic: dia));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Tekanan Darah'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _systolicController,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  onChanged: (_) {
+                    if (_errorText != null) setState(() => _errorText = null);
+                  },
+                  decoration: const InputDecoration(
+                    labelText: 'Sistolik',
+                    suffixText: 'mmHg',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _diastolicController,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  onChanged: (_) {
+                    if (_errorText != null) setState(() => _errorText = null);
+                  },
+                  onSubmitted: (_) => _submit(),
+                  decoration: const InputDecoration(
+                    labelText: 'Diastolik',
+                    suffixText: 'mmHg',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _errorText ?? 'Kosongkan keduanya jika belum diukur.',
+            style: TextStyle(
+              fontSize: 12,
+              color: _errorText != null
+                  ? const Color(0xFFB42318)
+                  : AppColors.textSecondary,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: _submit,
+          child: const Text('Simpan'),
+        ),
+      ],
+    );
+  }
+}
+
+class _VitalNumberDialog extends StatefulWidget {
+  final String title;
+  final String label;
+  final String suffix;
+  final double current;
+  final bool decimal;
+
+  const _VitalNumberDialog({
+    required this.title,
+    required this.label,
+    required this.suffix,
+    required this.current,
+    required this.decimal,
+  });
+
+  @override
+  State<_VitalNumberDialog> createState() => _VitalNumberDialogState();
+}
+
+class _VitalNumberDialogState extends State<_VitalNumberDialog> {
+  late final TextEditingController _controller;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(
+      text: widget.current > 0
+          ? (widget.decimal
+                ? widget.current.toStringAsFixed(1).replaceAll('.', ',')
+                : widget.current.toStringAsFixed(0))
+          : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final raw = _controller.text.trim();
+    if (raw.isEmpty) {
+      Navigator.pop(context, 0.0);
+      return;
+    }
+    final normalized = raw.replaceAll(',', '.');
+    final parsed = double.tryParse(normalized);
+    if (parsed == null || parsed <= 0) {
+      setState(() => _errorText = 'Format angka tidak valid.');
+      return;
+    }
+    Navigator.pop(context, parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        keyboardType: TextInputType.numberWithOptions(decimal: widget.decimal),
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(
+            widget.decimal ? RegExp(r'[0-9.,]') : RegExp(r'[0-9]'),
+          ),
+        ],
+        onChanged: (_) {
+          if (_errorText != null) setState(() => _errorText = null);
+        },
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(
+          labelText: widget.label,
+          suffixText: widget.suffix,
+          border: const OutlineInputBorder(),
+          helperText: 'Kosongkan jika belum diukur.',
+          errorText: _errorText,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          onPressed: _submit,
+          child: const Text('Simpan'),
+        ),
+      ],
     );
   }
 }
