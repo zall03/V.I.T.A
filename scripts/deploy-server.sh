@@ -31,6 +31,6 @@ sleep 5
 worker=$("${compose[@]}" ps -q worker)
 test -n "$worker"
 test "$(docker inspect -f '{{.State.Running}}' "$worker")" = true
-curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/health/ready
+curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8081/health/ready
 ln -sfn "$release" "$root/current"
 echo "Deployment successful: $revision"
