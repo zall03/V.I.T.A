@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../core/constants/app_colors.dart';
 import '../../providers/triage_provider.dart';
 import '../../widgets/waveform_visualizer.dart';
@@ -103,7 +105,10 @@ class _SplashScreenState extends State<SplashScreen>
                   // Top Status Pill
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 500),
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
                       color: isDark
                           ? Colors.white.withValues(alpha: 0.06)
@@ -112,7 +117,9 @@ class _SplashScreenState extends State<SplashScreen>
                       border: Border.all(
                         color: isDark
                             ? AppColors.waveCyan.withValues(alpha: 0.45)
-                            : AppColors.primaryBorderStrong.withValues(alpha: 0.5),
+                            : AppColors.primaryBorderStrong.withValues(
+                                alpha: 0.5,
+                              ),
                       ),
                     ),
                     child: Row(
@@ -123,13 +130,15 @@ class _SplashScreenState extends State<SplashScreen>
                           height: 8,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: isDark ? AppColors.waveCyan : AppColors.primaryBlue,
+                            color: isDark
+                                ? AppColors.waveCyan
+                                : AppColors.primaryBlue,
                           ),
                         ),
                         const SizedBox(width: 8),
                         Text(
                           isDark
-                              ? 'V.I.T.A. • DOKUMENTASI IGD'
+                              ? 'V.I.T.A.• DOKUMENTASI IGD'
                               : 'MASUK UNTUK MEMUAT DATA',
                           style: TextStyle(
                             fontSize: 11.5,
@@ -164,7 +173,9 @@ class _SplashScreenState extends State<SplashScreen>
                               BoxShadow(
                                 color: isDark
                                     ? AppColors.waveCyan.withValues(alpha: 0.35)
-                                    : AppColors.primaryBlue.withValues(alpha: 0.14),
+                                    : AppColors.primaryBlue.withValues(
+                                        alpha: 0.14,
+                                      ),
                                 blurRadius: 28,
                                 spreadRadius: 2,
                               ),
@@ -204,7 +215,10 @@ class _SplashScreenState extends State<SplashScreen>
                   AnimatedContainer(
                     duration: const Duration(milliseconds: 500),
                     width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 20,
+                    ),
                     decoration: BoxDecoration(
                       color: isDark
                           ? Colors.white.withValues(alpha: 0.06)
@@ -219,7 +233,9 @@ class _SplashScreenState extends State<SplashScreen>
                           ? null
                           : [
                               BoxShadow(
-                                color: AppColors.primaryBlue.withValues(alpha: 0.10),
+                                color: AppColors.primaryBlue.withValues(
+                                  alpha: 0.10,
+                                ),
                                 blurRadius: 20,
                                 offset: const Offset(0, 8),
                               ),
@@ -240,23 +256,24 @@ class _SplashScreenState extends State<SplashScreen>
                           child: TweenAnimationBuilder<double>(
                             tween: Tween(begin: 0.15, end: _progress),
                             duration: const Duration(milliseconds: 600),
-                            builder: (context, val, _) => LinearProgressIndicator(
-                              value: val,
-                              minHeight: 6,
-                              backgroundColor: isDark
-                                  ? Colors.white.withValues(alpha: 0.15)
-                                  : AppColors.primaryTint,
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                isDark ? AppColors.waveCyan : AppColors.primaryBlue,
-                              ),
-                            ),
+                            builder: (context, val, _) =>
+                                LinearProgressIndicator(
+                                  value: val,
+                                  minHeight: 6,
+                                  backgroundColor: isDark
+                                      ? Colors.white.withValues(alpha: 0.15)
+                                      : AppColors.primaryTint,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    isDark
+                                        ? AppColors.waveCyan
+                                        : AppColors.primaryBlue,
+                                  ),
+                                ),
                           ),
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          isDark
-                              ? 'Membuka aplikasi...'
-                              : 'Lanjut ke login',
+                          isDark ? 'Membuka aplikasi...' : 'Lanjut ke login',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 12,
@@ -319,19 +336,14 @@ class _OrbitalRings extends StatelessWidget {
           height: 136,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            border: Border.all(color: ringColor.withValues(alpha: 0.7), width: 1.4),
+            border: Border.all(
+              color: ringColor.withValues(alpha: 0.7),
+              width: 1.4,
+            ),
           ),
         ),
-        Positioned(
-          top: 16,
-          right: 42,
-          child: _dot(10, dotColor),
-        ),
-        Positioned(
-          left: 16,
-          top: 76,
-          child: _dot(12, dotColor),
-        ),
+        Positioned(top: 16, right: 42, child: _dot(10, dotColor)),
+        Positioned(left: 16, top: 76, child: _dot(12, dotColor)),
         Positioned(
           bottom: 24,
           right: 34,
@@ -345,10 +357,7 @@ class _OrbitalRings extends StatelessWidget {
     return Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-      ),
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
 }
