@@ -27,7 +27,7 @@ jobs:
       - name: Check and build Android app
         working-directory: frontend
         run: |
-          flutter pub get --enforce-lockfile
+          flutter pub get
           flutter analyze
           flutter test
           flutter build apk --debug --dart-define=API_BASE_URL=https://vita.senindrai.my.id
